@@ -7,6 +7,10 @@ if let id = Bundle.main.bundleIdentifier,
     exit(0)
 }
 
+// Writing to save.py's input after it has quit (say, Python failed to start) would otherwise kill
+// Grabbit with SIGPIPE. Ignored, the write fails with an error that runEngine already handles.
+signal(SIGPIPE, SIG_IGN)
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

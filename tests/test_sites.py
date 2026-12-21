@@ -300,13 +300,218 @@ class Generic(unittest.TestCase):
 
     def test_copied_media_link_is_accepted(self):
         import tempfile
-        old_download, old_root = save.download, save.ROOT
+        old_download, old_root, old_local = save.download, save.ROOT, save.is_local
         save.download = lambda post: save.result(True, post["key"])
+        save.is_local = lambda host: False  # No DNS lookups in tests.
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 save.ROOT = Path(tmp)
                 answer = save.main("url", ("Look: " + self.IMAGE + ".").encode())
         finally:
-            save.download, save.ROOT = old_download, old_root
+            save.download, save.ROOT, save.is_local = old_download, old_root, old_local
         self.assertTrue(answer["ok"])
         self.assertTrue(answer["message"].startswith("Web_"))
+
+    def test_referer_has_no_line_break(self):
+        # $ in a regex also matches before a final newline, which would go into the Referer header.
+        self.assertEqual(save.split_page(self.IMAGE + "#grabbit-from=https%3A%2F%2Fa.com%2F%0A"), (self.IMAGE, None))
+
+    def test_curl_stays_on_the_web(self):
+        curl = self.commands(self.FROM)["f"]
+        self.assertEqual(curl[curl.index("--proto") + 1], "=https")
+        self.assertEqual(curl[curl.index("--proto-redir") + 1], "=http,https")
+        from unittest import mock
+        seen = []
+        with mock.patch.object(save.subprocess, "run", lambda cmd, **kw: seen.append(cmd) or mock.Mock(stdout="200 image/png")):
+            save.content_type(self.IMAGE)
+        self.assertIn("--proto-redir", seen[0])
+
+
+class Links(unittest.TestCase):
+    """What main() does with the text it gets."""
+
+    def link(self, text):
+        import tempfile
+        from unittest import mock
+        got = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "save_link", lambda url: got.append(url) or save.result(True, "")):
+            save.main("url", text.encode())
+        return got[0]
+
+    def test_trailing_punctuation(self):
+        self.assertEqual(self.link("See https://example.com/a.jpg."), "https://example.com/a.jpg")
+        self.assertEqual(self.link("(https://example.com/a.jpg)."), "https://example.com/a.jpg")
+        # A bracket that belongs to the link stays.
+        wiki = "https://en.wikipedia.org/wiki/Mercury_(planet)"
+        self.assertEqual(self.link(wiki), wiki)
+        self.assertEqual(self.link("(" + wiki + ")"), wiki)
+        page = "https://example.com/a.jpg#grabbit-from=" + "https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FMercury_(planet)"
+        self.assertEqual(self.link(page), page)
+
+    def test_keys_are_safe_file_names(self):
+        site = {"name": "Loose", "key": "Loose", "rules": [
+            {"host": "loose\\.example", "url": "/(.+)", "id": "$1", "canonical": "https://loose.example/$1"}]}
+        old = save.SITES
+        save.SITES = [site]
+        try:
+            post = save.parse("https://loose.example/../../evil/*?.jpg")
+        finally:
+            save.SITES = old
+        self.assertNotIn("/", post["key"])
+        self.assertNotIn("*", post["key"])
+        self.assertNotIn(".", post["key"])
+        self.assertTrue(post["key"].startswith("Loose_"))
+
+
+class LocalNetwork(unittest.TestCase):
+    """A page picks the link, so it must not make Grabbit fetch from this Mac or the local network."""
+
+    def resolves(self, *addresses):
+        from unittest import mock
+        infos = [(socket_family(a), 1, 6, "", (a, 443)) for a in addresses]
+        return mock.patch.object(save.socket, "getaddrinfo", lambda *a, **kw: infos)
+
+    def test_names_and_addresses(self):
+        for host in ("localhost", "LOCALHOST.", "app.localhost", "printer.local"):
+            self.assertTrue(save.is_local(host), host)
+        for address in ("127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254",
+                        "0.0.0.0", "::1", "fd00::1", "fe80::1%en0", "::ffff:192.168.1.1"):
+            with self.resolves(address):
+                self.assertTrue(save.is_local("example.com"), address)
+        # Public addresses, and the ones VPNs and proxies hand out for public sites.
+        for address in ("93.184.216.34", "2606:2800:220:1::1", "198.18.0.5", "100.100.1.1"):
+            with self.resolves(address):
+                self.assertFalse(save.is_local("example.com"), address)
+        with self.resolves("93.184.216.34", "127.0.0.1"):
+            self.assertTrue(save.is_local("example.com"))
+        # Old ways to write 127.0.0.1, as curl reads them. No lookup needed.
+        with self.resolves("93.184.216.34"):
+            for host in ("0177.0.0.1", "0x7f.1", "2130706433", "127.1"):
+                self.assertTrue(save.is_local(host), host)
+        self.assertFalse(save.is_local(None))
+        self.assertFalse(save.is_local(""))
+
+    def test_unknown_name_is_not_local(self):
+        from unittest import mock
+        def fail(*a, **kw):
+            raise OSError("nodename nor servname provided")
+        with mock.patch.object(save.socket, "getaddrinfo", fail):
+            self.assertFalse(save.is_local("does-not-exist.example"))
+
+    def test_local_links_are_refused_before_any_request(self):
+        import tempfile
+        from unittest import mock
+        asked = []
+        with tempfile.TemporaryDirectory() as tmp, self.resolves("192.168.1.1"), \
+                mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "content_type", lambda *a: asked.append(a) or ""), \
+                mock.patch.object(save, "download", lambda post: asked.append(post) or save.result(True, "")):
+            for link in ("https://router.example/admin.jpg#grabbit-from=https%3A%2F%2Fevil.example%2F",
+                         "https://router.example/status"):
+                answer = save.main("url", link.encode())
+                self.assertFalse(answer["ok"])
+                self.assertEqual(answer["reason"], "local")
+        self.assertEqual(asked, [])
+
+    def test_known_sites_are_not_looked_up(self):
+        from unittest import mock
+        with mock.patch.object(save, "is_local", lambda host: self.fail("looked up " + host)), \
+                mock.patch.object(save, "download", lambda post: save.result(True, post["key"])):
+            self.assertEqual(save.save_link("https://www.youtube.com/watch?v=dQw4w9WgXcQ")["message"], "YT_dQw4w9WgXcQ")
+
+
+def socket_family(address):
+    import socket
+    return socket.AF_INET6 if ":" in address else socket.AF_INET
+
+
+class Publishing(unittest.TestCase):
+    """Saved files appear in the save folder whole, and never replace one that is there."""
+
+    def test_hard_link(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dest = Path(tmp) / "src.jpg", Path(tmp) / "dest.jpg"
+            src.write_bytes(b"new")
+            save.publish(src, dest)
+            self.assertEqual(dest.read_bytes(), b"new")
+            (Path(tmp) / "src2.jpg").write_bytes(b"other")
+            save.publish(Path(tmp) / "src2.jpg", dest)
+            self.assertEqual(dest.read_bytes(), b"new")
+
+    def test_drive_without_hard_links(self):
+        # exFAT drives and network shares: os.link fails with "Operation not supported".
+        import errno, tempfile
+        from unittest import mock
+        def no_links(*a):
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save.os, "link", no_links):
+            src, dest = Path(tmp) / "src.jpg", Path(tmp) / "dest.jpg"
+            src.write_bytes(b"new")
+            save.publish(src, dest)
+            self.assertEqual(dest.read_bytes(), b"new")
+            other = Path(tmp) / "other.jpg"
+            other.write_bytes(b"other")
+            save.publish(other, dest)
+            self.assertEqual(dest.read_bytes(), b"new")  # Not replaced.
+            # A pasted image, too.
+            with mock.patch.object(save, "ROOT", Path(tmp)):
+                answer = save.save_image(b"\x89PNG data")
+            self.assertTrue(answer["ok"])
+            saved = Path(answer["files"][0])
+            self.assertEqual(saved.read_bytes(), b"\x89PNG data")
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o644)
+            self.assertEqual([p.name for p in Path(tmp).glob(".image-*")], [])
+
+    def test_missing_ffmpeg_keeps_the_video(self):
+        from unittest import mock
+        def missing(*a, **kw):
+            raise FileNotFoundError(2, "No such file or directory: 'ffmpeg'")
+        with mock.patch.object(save, "video_codec", missing):
+            self.assertFalse(save.needs_conversion(Path("clip.mp4")))
+
+
+class Stopping(unittest.TestCase):
+    """When the app gives up on a run (SIGTERM), the downloaders stop too and nothing is left behind."""
+
+    def test_sigterm_stops_downloader_and_cleans_up(self):
+        import subprocess, sys, tempfile, textwrap, time
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / "saved"
+            script = textwrap.dedent(f"""
+                import importlib.util, signal, sys
+                spec = importlib.util.spec_from_file_location("save", {str(ROOT / "save.py")!r})
+                save = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(save)
+                save.ROOT = __import__("pathlib").Path({str(folder)!r})
+                save.ROOT.mkdir()
+                save.IDLE_SECONDS = 60
+                post = save.generic("https://example.com/a.jpg")
+                # A downloader that never finishes, and says where it runs.
+                save.build_commands = lambda post, tmp, config: ([(["/bin/sh", "-c",
+                    "echo $$ > pid; mkdir -p f; while :; do echo x >> f/download; sleep 0.1; done"], "f")], [])
+                signal.signal(signal.SIGTERM, save.stop)
+                try:
+                    save.download(post)
+                except save.Stopped:
+                    print("stopped")
+            """)
+            proc = subprocess.Popen([sys.executable, "-I", "-c", script], stdout=subprocess.PIPE,
+                                    text=True, env={"HOME": home, "PATH": "/usr/bin:/bin"})
+            pid_files = []
+            for _ in range(100):
+                pid_files = list(folder.glob(".grabbit-*/pid")) if folder.exists() else []
+                if pid_files and pid_files[0].read_text().strip():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(pid_files, "the downloader didn't start")
+            child = int(pid_files[0].read_text())
+            proc.terminate()
+            out, _ = proc.communicate(timeout=10)
+            self.assertEqual(out.strip(), "stopped")
+            time.sleep(0.2)
+            with self.assertRaises(ProcessLookupError):
+                __import__("os").kill(child, 0)
+            self.assertEqual(list(folder.iterdir()), [])

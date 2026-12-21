@@ -12,12 +12,14 @@ Sites are described by the JSON files in sites/. See docs/adding-a-site.md.
 """
 import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import plistlib
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -85,6 +87,12 @@ def expand(template, match):
     return re.sub(r"\$(\d)", lambda x: (match.group(int(x[1])) if int(x[1]) else match.string) or "", template)
 
 
+def safe_name(key):
+    """The key becomes part of file names and a glob pattern. A loose rule in someone's own site
+    file could put "/", ".." or "*" from the link into it, so only letters, digits, - and _ stay."""
+    return re.sub(r"[^\w-]", "_", key)
+
+
 def parse(url):
     """Returns a dict describing the post, or None if no site recognises the link."""
     u = urlsplit(url)
@@ -102,7 +110,7 @@ def parse(url):
             canonical = expand(rule["canonical"], m)
             return {
                 "site": site,
-                "key": rule.get("key", site["key"]) + "_" + expand(rule["id"], m),
+                "key": safe_name(rule.get("key", site["key"]) + "_" + expand(rule["id"], m)),
                 "source": canonical,
                 "video_url": expand(rule["videoUrl"], m) if "videoUrl" in rule else canonical,
                 "methods": [rule["method"]] if "method" in rule
@@ -119,6 +127,8 @@ FROM_PAGE = "#grabbit-from="
 # Some servers refuse downloads that don't look like they come from a browser.
 USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
               "(KHTML, like Gecko) Version/18.2 Safari/605.1.15")
+# curl follows redirects to FTP and other protocols by default. Links from pages may only go to the web.
+WEB_ONLY = ["--proto", "=https", "--proto-redir", "=http,https"]
 # What `file --mime-type` says, and the extension to save it with.
 EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
               "image/avif": ".avif", "video/mp4": ".mp4", "video/quicktime": ".mov",
@@ -130,7 +140,43 @@ def split_page(url):
     servers, so it is only for Grabbit. Returns (the link without it, the page or None)."""
     link, found, page = url.partition(FROM_PAGE)
     page = unquote(page) if found else ""
-    return link, (page if re.match(r"https?://[^\s]+$", page) else None)
+    # fullmatch, not match with $: $ also matches before a final newline (%0A), which would end
+    # up in the Referer header.
+    return link, (page if re.fullmatch(r"https?://\S+", page) else None)
+
+
+# This Mac and the local network. A page decides which link Grabbit gets, so without this check it
+# could make Grabbit fetch from a router or a local server. Not 100.64/10 or 198.18/15: VPNs and
+# proxies (Tailscale, Surge, Clash) give public sites addresses there.
+LOCAL_NETWORKS = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+    "::/128", "::1/128", "fc00::/7", "fe80::/10")]
+
+
+def is_local(host):
+    """True if the host is this Mac or on the local network, by name, by address, or by what the
+    name resolves to. A name that doesn't resolve isn't local: the download fails on its own."""
+    host = (host or "").lower().rstrip(".")
+    if not host:
+        return False
+    if host == "localhost" or host.endswith((".localhost", ".local")):
+        return True
+    found = set()
+    try:
+        # curl reads 0177.0.0.1 as octal, like inet_aton does. getaddrinfo reads it as decimal.
+        found.add(socket.inet_ntoa(socket.inet_aton(host)))
+    except (OSError, ValueError):
+        pass
+    try:
+        found |= {info[4][0] for info in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)}
+    except (OSError, UnicodeError, ValueError):
+        pass
+    for text in found:
+        address = ipaddress.ip_address(text.split("%")[0])
+        address = getattr(address, "ipv4_mapped", None) or address
+        if any(address in network for network in LOCAL_NETWORKS):
+            return True
+    return False
 
 
 def media_kind(path, content_type=None):
@@ -171,7 +217,7 @@ def generic(url, content_type=None):
 def content_type(url, referer=None):
     """What the server says a link is, like "image/jpeg", or "". Asks for the headers, then
     for the first byte, since some servers don't answer the first question."""
-    base = (["/usr/bin/curl", "-q", "-sL", "--max-time", "10", "-A", USER_AGENT]
+    base = (["/usr/bin/curl", "-q", "-sL", "--max-time", "10", "-A", USER_AGENT] + WEB_ONLY
             + (["-e", referer] if referer else []) + ["-o", "/dev/null", "-w", "%{http_code} %{content_type}"])
     for ask in (["-I"], ["-r", "0-0"]):
         try:
@@ -280,9 +326,14 @@ def publish(path, dest, url=None):
     # Finder sorts by modification date. Downloaders may have kept the server's date.
     os.utime(path, None)
     try:
-        os.link(path, dest)
+        os.link(path, dest)  # Never replaces a file that is already there.
     except FileExistsError:
         pass
+    except OSError:
+        # exFAT and FAT drives and most network shares have no hard links. Move the file instead.
+        # The temporary folder is inside the save folder, so this is a rename on the same drive.
+        if not os.path.lexists(dest):
+            os.rename(path, dest)
 
 
 def run_download(cmd, tmp, deadline):
@@ -354,7 +405,10 @@ def video_codec(path):
 def needs_conversion(path):
     if path.suffix.lower() not in {".mp4", ".mov", ".m4v", ".webm", ".mkv"}:
         return False
-    return video_codec(path) == "vp9"
+    try:
+        return video_codec(path) == "vp9"
+    except FileNotFoundError:
+        return False  # No ffmpeg. Keep the file as it came, rather than lose it.
 
 
 def lossless_copy(path, target):
@@ -393,7 +447,7 @@ def build_commands(post, tmp, config):
             target = Path(tmp) / "f" / "download"
             target.parent.mkdir()
             commands.append((["/usr/bin/curl", "-q", "-fsSL", "--max-filesize", "2G", "-A", USER_AGENT]
-                             + (["-e", post["referer"]] if post.get("referer") else [])
+                             + WEB_ONLY + (["-e", post["referer"]] if post.get("referer") else [])
                              + ["-o", str(target), post["media"]], "f"))
         elif method == "gallery":
             base = gallery_command()
@@ -466,7 +520,11 @@ def download(post):
 
 def save_link(url):
     try:
-        post = parse(url) or generic_post(url)
+        post = parse(url)
+        if not post and is_local(urlsplit(split_page(url)[0]).hostname):
+            return result(False, "Grabbit only saves from the web, not from this Mac or your local network.",
+                          reason="local")
+        post = post or generic_post(url)
     except ValueError:
         return result(False, "That is not a valid link.", reason="invalid")
     if not post:
@@ -488,10 +546,16 @@ def save_image(data):
     if existing:
         return result(True, f"Already in {ROOT.name}", existing)
     dest = ROOT / f"{day()}_Image_{key}.png"
-    with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".image-") as f:
-        f.write(data)
-        f.flush()
-        publish(f.name, dest)
+    # Not NamedTemporaryFile: publish() may move the file away, and Python 3.9 then fails to delete it.
+    handle, name = tempfile.mkstemp(dir=ROOT, prefix=".image-")
+    try:
+        with os.fdopen(handle, "wb") as f:
+            f.write(data)
+        os.chmod(name, 0o644)  # mkstemp makes it readable only by you, unlike other downloads.
+        publish(name, dest)
+    finally:
+        if os.path.lexists(name):
+            os.unlink(name)
     return result(True, f"Saved image to {ROOT.name}", [dest])
 
 
@@ -568,12 +632,35 @@ def main(mode, data=b""):
     urls = re.findall(r'https://[^\s<>"]+', data.decode(errors="replace"))
     if len(urls) != 1:
         return result(False, "Copy one link at a time.", reason="invalid")
-    return save_link(urls[0].rstrip(".,)"))
+    return save_link(trim(urls[0]))
+
+
+def trim(url):
+    """Drops the full stop, comma or closing bracket of the sentence a link was copied from, but
+    keeps a ")" that belongs to the link, like in https://en.wikipedia.org/wiki/Mercury_(planet)."""
+    while url and url[-1] in ".,)":
+        if url[-1] == ")" and url.count("(") >= url.count(")"):
+            break
+        url = url[:-1]
+    return url
+
+
+class Stopped(Exception):
+    """The app stopped this run (SIGTERM), because it took too long."""
+
+
+def stop(signum, frame):
+    # Python would otherwise die on the spot, leaving yt-dlp and ffmpeg running in their own
+    # process groups and the temporary folder in the save folder. Raising runs the clean-up.
+    raise Stopped()
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop)
     try:
         out = main(sys.argv[1], sys.stdin.buffer.read() if sys.argv[1] in ("url", "png") else b"")
+    except Stopped:
+        out = result(False, "This took too long, so Grabbit stopped it.", reason="stopped")
     except OSError as e:
         out = result(False, "Could not save. Check that Grabbit may use the save folder.", reason="folder")
     print(json.dumps(out))
