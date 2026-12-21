@@ -2,6 +2,8 @@
 Run with: python3 -m unittest discover -s tests"""
 import importlib.util
 import json
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -34,6 +36,8 @@ class Naming(unittest.TestCase):
         # An unknown naming falls back to the default.
         self.assertEqual(save.file_stem("Web_1234", 1, "x", "nonsense", "2026-12-21"), "2026-12-21_Web_1234_01")
 
+        self.assertEqual(save.file_stem("IG_abc", 1, "x", [], "2026-12-21"), "2026-12-21_IG_abc_01")
+
     def test_account_tag_is_a_plain_file_name(self):
         self.assertEqual(save.account_tag("@natgeo"), "natgeo")
         self.assertEqual(save.account_tag("u/spez"), "spez")
@@ -54,6 +58,19 @@ class Naming(unittest.TestCase):
                     name = save.file_stem(key, 1, account, naming, "2026-01-02") + ".jpg"
                     (folder / name).write_bytes(b"x")
                     self.assertEqual([p.name for p in save.already_saved(folder, key)], [name])
+
+    def test_post_id_containing_another_post_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "2026-01-02_@someone_IG_abc_IG_xyz_01.jpg"
+            path.write_bytes(b"old")
+            self.assertEqual(save.already_saved(root, "IG_abc_IG_xyz"), [path])
+            self.assertEqual(save.already_saved(root, "IG_xyz"), [])
+            # The same name could also have come from the account someone_IG_abc.
+            source = save.plistlib.dumps(["https://instagram.com/p/xyz/"]).hex().encode()
+            with mock.patch.object(subprocess, "check_output", return_value=source):
+                self.assertEqual(save.already_saved(root, "IG_xyz"), [path])
+                self.assertEqual(save.already_saved(root, "IG_abc_IG_xyz"), [])
 
     def test_duplicates_ignore_other_posts_and_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +103,7 @@ class Accounts(unittest.TestCase):
         self.assertEqual(save.account_in({"pinner": {"username": "pinfan", "full_name": "Pin Fan"}}), "pinfan")
         self.assertEqual(save.account_in({"owners": [{"username": "studio", "display_name": "Studio"}]}), "studio")
         self.assertEqual(save.account_in({"author": "[deleted]"}), None)
+        self.assertEqual(save.account_in({"uploader_id": "https://example.com/person", "channel": "person"}), "person")
         self.assertEqual(save.account_in({}), None)
         self.assertEqual(save.account_in(["not", "a", "dict"]), None)
 
@@ -98,6 +116,9 @@ class Accounts(unittest.TestCase):
             # yt-dlp's file wins, and a broken line doesn't stop it.
             (Path(tmp) / save.ACCOUNT_FILE).write_text('not json\n{"uploader_id": "@handle"}\n')
             self.assertEqual(save.account_from(tmp), "@handle")
+            self.assertEqual(save.account_from(tmp, "g"), "fromgallery")
+            self.assertEqual(save.account_from(tmp, "v"), "@handle")
+            self.assertIsNone(save.account_from(tmp, "f"))
 
     def test_downloaders_are_asked(self):
         ytdlp = ["yt-dlp", "--ignore-config", "-o", "v/%(autonumber)s.%(ext)s", "https://youtu.be/x"]
@@ -136,6 +157,28 @@ class Progress(unittest.TestCase):
         self.assertIn("ERROR: something", err)
         self.assertNotIn("GRABBIT-PROGRESS", err)
 
+    def test_cancel_during_launch_reaps_the_child(self):
+        launch = subprocess.Popen
+        children = []
+
+        def cancel(*args, **kwargs):
+            children.append(launch(*args, **kwargs))
+            signal.raise_signal(signal.SIGTERM)
+            return children[-1]
+
+        previous = signal.signal(signal.SIGTERM, save.stop)
+        try:
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(subprocess, "Popen", cancel):
+                with self.assertRaises(save.Stopped):
+                    save.run_download(["/bin/sleep", "10"], tmp, time.monotonic() + 20)
+                self.assertIsNotNone(children[0].poll())
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+            for child in children:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
     def test_quiet_downloader_still_times_out(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "IDLE_SECONDS", 0.5), \
                 mock.patch.object(save, "tell", lambda *a: None):
@@ -145,7 +188,6 @@ class Progress(unittest.TestCase):
                                   tmp, time.monotonic() + 0.5)
 
     def test_engine_prints_progress_on_stderr_only(self):
-        import subprocess
         code = ("import importlib.util, sys\n"
                 f"spec = importlib.util.spec_from_file_location('s', {str(ROOT / 'save.py')!r})\n"
                 "s = importlib.util.module_from_spec(spec); spec.loader.exec_module(s)\n"
@@ -156,6 +198,18 @@ class Progress(unittest.TestCase):
 
 
 class Results(unittest.TestCase):
+    def test_queued_image_keeps_its_original_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            support = root / "Library/Application Support/Grabbit"
+            support.mkdir(parents=True)
+            (support / "config.json").write_text(json.dumps({"folder": str(root / "new")}))
+            output = subprocess.check_output([sys.executable, "-I", str(ROOT / "save.py"), "png", str(root / "old")],
+                                             input=b"image", env={"HOME": tmp, "PATH": "/usr/bin:/bin"})
+            path = Path(json.loads(output)["files"][0])
+            self.assertEqual(path.parent, root / "old")
+            self.assertEqual(path.read_bytes(), b"image")
+
     def test_result_has_history_fields(self):
         answer = save.result(True, "Saved", ["/a.jpg"], page="https://example.com/p", site="example.com",
                              account="someone")
@@ -193,6 +247,30 @@ class Results(unittest.TestCase):
             self.assertTrue(again["message"].startswith("Already in"))
             self.assertEqual(again["files"], answer["files"])
             self.assertEqual(again["page"], "https://example.com/page")
+
+    def test_occupied_destination_does_not_report_the_wrong_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            post = save.generic("https://example.com/a.jpg")
+            occupied = root / ("2026-12-21_" + post["key"] + "_01.mp4")
+            occupied.touch()  # Also exercises the collision path on case-sensitive file systems.
+            answer, _ = self.download(root, "date", None)
+            self.assertEqual(Path(answer["files"][0]).read_bytes(), b"x")
+            self.assertEqual(occupied.read_bytes(), b"")
+            again, _ = self.download(root, "date", None)
+            self.assertEqual(again["files"], answer["files"])
+
+    def test_cancel_during_conversion_leaves_no_partial_post(self):
+        post = save.parse("https://instagram.com/p/abc/")
+        commands = [(["/bin/sh", "-c", "mkdir g; echo a > g/1.jpg; echo b > g/2.mp4"], "g")]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "build_commands", return_value=(commands, [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
+                mock.patch.object(save, "needs_conversion", lambda p: p.suffix == ".mp4"), \
+                mock.patch.object(save, "tell"), mock.patch.object(save, "lossless_copy", side_effect=save.Stopped):
+            with self.assertRaises(save.Stopped):
+                save.download(post)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_download_without_account_uses_the_default_name(self):
         with tempfile.TemporaryDirectory() as tmp:

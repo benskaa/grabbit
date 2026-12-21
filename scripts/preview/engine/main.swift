@@ -54,4 +54,55 @@ blocker.cancel()
 wait(10) { waited }
 check(waited, "a waiting download that was cancelled never runs")
 
+// The engine may have finished while the menu was open and its callback was waiting.
+let completed = EngineJob()
+var delivered = false
+runScript(python: python, script: script, "progress", input: Data(), timeout: 30, on: queue, job: completed) {
+    delivered = $0?["ok"] as? Bool == true
+}
+queue.sync {}
+completed.cancel()
+wait(5) { delivered }
+check(delivered && !completed.isCancelled, "a late Cancel keeps a successful result")
+
+// Only temporary files. Never read or write the app's own config or history.
+func checkStorage() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: root) }
+    let configFile = root.appendingPathComponent("config.json")
+    try Data(#"{"folder":"/a","shortcut":{"keyCode":-1,"modifiers":0,"label":"A"}}"#.utf8).write(to: configFile)
+    let config = Config(file: configFile)
+    check(config.shortcut == .standard, "invalid shortcut uses the default")
+    try Data(#"{"folder":"/b","extra":"keep"}"#.utf8).write(to: configFile)
+    config.notifications = false
+    config.save()
+    let json = try JSONSerialization.jsonObject(with: Data(contentsOf: configFile)) as? [String: Any]
+    check(json?["extra"] as? String == "keep" && json?["folder"] as? String == "/b",
+          "changing notifications preserves an external folder change and unknown keys")
+    config.folder = root
+    config.save()
+    check(Config(file: configFile).saveFolder.path == root.path, "an explicit Save To wins")
+
+    let file = root.appendingPathComponent("history.json")
+    let initial = History(file: file)
+    initial.record(files: [configFile.path], page: nil, site: nil, account: "a")
+    var rows = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [[String: Any]]
+    rows.append(["date": "broken"])
+    let damaged = try JSONSerialization.data(withJSONObject: rows)
+    try damaged.write(to: file)
+    let history = History(file: file)
+    history.record(files: [root.appendingPathComponent("gone.jpg").path], page: nil, site: nil, account: "b")
+    let backup = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        .first { $0.lastPathComponent.hasPrefix("history.json.invalid-") }
+    check(History(file: file).grabs.count == 2 && backup.flatMap { try? Data(contentsOf: $0) } == damaged,
+          "a damaged row keeps the good rows and a copy of the original")
+    var scanned = false
+    history.prune { scanned = true }
+    wait(5) { scanned }
+    check(scanned && history.grabs.map(\.account) == ["a"], "only missing files are pruned")
+}
+try checkStorage()
+
 exit(failures == 0 ? 0 : 1)

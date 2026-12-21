@@ -2,7 +2,7 @@ import AppKit
 import QuickLookThumbnailing
 
 /// One successful grab: the files it saved and where they came from.
-struct Grab: Codable, Equatable {
+struct Grab: Codable, Hashable {
     var id: String
     var date: Date
     var files: [String]
@@ -15,7 +15,7 @@ struct Grab: Codable, Equatable {
 
     static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv"]
 
-    var urls: [URL] { files.map { URL(fileURLWithPath: $0) } }
+    var urls: [URL] { files.map { URL(fileURLWithPath: $0, isDirectory: false) } }
     var existing: [URL] { urls.filter { FileManager.default.fileExists(atPath: $0.path) } }
     var isVideo: Bool { urls.first.map { Grab.videoExtensions.contains($0.pathExtension.lowercased()) } ?? false }
     var pageURL: URL? { page.flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme ?? "") ? $0 : nil } }
@@ -69,22 +69,37 @@ final class History {
     let file: URL
     private(set) var grabs: [Grab] = []
 
+    private var needsBackup = false
+
+    private struct Entry: Decodable {
+        let grab: Grab?
+        init(from decoder: Decoder) { grab = try? Grab(from: decoder) }
+    }
+
     init(file: URL, grabs: [Grab]? = nil) {
         self.file = file
         if let grabs {
             self.grabs = grabs
-        } else if let data = try? Data(contentsOf: file) {
+            return
+        }
+        do {
+            let data = try Data(contentsOf: file)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            self.grabs = (try? decoder.decode([Grab].self, from: data)) ?? []
-        }
+            let entries = try decoder.decode([Entry].self, from: data)
+            self.grabs = entries.compactMap(\.grab)
+            needsBackup = entries.count != self.grabs.count
+        } catch CocoaError.fileReadNoSuchFile {
+            // First run.
+        } catch { needsBackup = true }
     }
 
     /// Adds a grab at the top. The same files again move their entry to the top instead.
     func record(files: [String], page: String?, site: String?, account: String?, date: Date = Date()) {
         guard !files.isEmpty else { return }
         var grab = Grab(id: UUID().uuidString, date: date, files: files, page: page, site: site, account: account)
-        if let index = grabs.firstIndex(where: { Set($0.files) == Set(files) }) {
+        let paths = Set(files)
+        if let index = grabs.firstIndex(where: { Set($0.files) == paths }) {
             let old = grabs.remove(at: index)
             grab.id = old.id
             grab.page = page ?? old.page
@@ -104,10 +119,23 @@ final class History {
 
     /// Drops grabs whose files are all gone, moved or deleted in Finder. Grabs on a drive that
     /// isn't connected stay until it is.
-    func prune() {
-        let before = grabs.count
-        grabs.removeAll { $0.existing.isEmpty && !$0.urls.contains(where: History.onMissingDrive) }
-        if grabs.count != before { changed() }
+    func prune(completion: @escaping () -> Void = {}) {
+        // A scan of 500 grabs can involve thousands of files on a network drive.
+        let snapshot = grabs
+        DispatchQueue.global(qos: .utility).async {
+            let missing = Set(snapshot.filter { grab in
+                grab.urls.allSatisfy { url in
+                    access(url.path, F_OK) != 0 && errno == ENOENT && !History.onMissingDrive(url)
+                }
+            })
+            DispatchQueue.main.async {
+                // A grab saved again during the scan keeps its ID but has a new date.
+                let before = self.grabs.count
+                self.grabs.removeAll { missing.contains($0) }
+                if self.grabs.count != before { self.changed() }
+                completion()
+            }
+        }
     }
 
     /// True for a file on an external drive or network share that isn't mounted now.
@@ -118,7 +146,9 @@ final class History {
     }
 
     func recent(_ count: Int) -> [Grab] {
-        Array(grabs.lazy.filter { !$0.existing.isEmpty }.prefix(count))
+        Array(grabs.lazy.filter { grab in
+            grab.files.contains { access($0, F_OK) == 0 }
+        }.prefix(count))
     }
 
     private func changed() {
@@ -132,6 +162,10 @@ final class History {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         guard let data = try? encoder.encode(grabs) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if needsBackup {
+            do { try preserveInvalidFile(file) } catch { return }
+            needsBackup = false
+        }
         try? data.write(to: file, options: .atomic)
     }
 }
@@ -141,7 +175,7 @@ final class Thumbnails {
     static let shared = Thumbnails()
     private let cache = NSCache<NSString, NSImage>()
 
-    init() { cache.countLimit = 600 }
+    init() { cache.countLimit = 100 }
 
     func cached(_ url: URL, size: CGSize) -> NSImage? {
         cache.object(forKey: key(url, size))
