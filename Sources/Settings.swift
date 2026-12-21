@@ -40,6 +40,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         }.map { ($0.0, $0.1) }
     }()
     private let toolsStack = NSStackView()
+    let appUpdateButton = NSButton(title: "Check for Updates", target: nil, action: nil)
     private let updateButton = NSButton(title: "Update download tools", target: nil, action: nil)
     private var recording = false
     private var monitor: Any?
@@ -119,6 +120,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             indented(cookies),
             row("", notifyCheck),
             row("", loginCheck),
+            row("Version " + UpdateFiles.current, appUpdateButton),
             separator(),
             heading("Download tools"),
             toolsStack,

@@ -10,7 +10,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
         let show = UNNotificationAction(identifier: "show", title: "Show in Finder", options: [.foreground])
         let open = UNNotificationAction(identifier: "open", title: "Open post", options: [.foreground])
+        let update = UNNotificationAction(identifier: "update", title: "Update", options: [.foreground])
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: "update", actions: [update], intentIdentifiers: []),
             UNNotificationCategory(identifier: "saved", actions: [show], intentIdentifiers: []),
             UNNotificationCategory(identifier: "failed", actions: [open], intentIdentifiers: []),
         ])
@@ -28,8 +30,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         post(title: title ?? "No luck this time", body: message, category: "failed", info: info)
     }
 
+    func ready(_ version: String) {
+        post(title: "Grabbit \(version) is ready", body: "Click to update and restart Grabbit.", category: "update", info: [:])
+    }
+
+    func updated(_ version: String) {
+        post(title: "Grabbit updated to \(version)", body: "", category: "", info: [:])
+    }
+
     private func post(title: String, body: String, category: String, info: [String: Any]) {
-        guard Config.shared.notifications else { return }
+        guard category == "update" || category.isEmpty || Config.shared.notifications else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -46,7 +56,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let files = info["files"] as? [String], !files.isEmpty {
+        if response.notification.request.content.categoryIdentifier == "update",
+           [UNNotificationDefaultActionIdentifier, "update"].contains(response.actionIdentifier) {
+            DispatchQueue.main.async { Updater.shared.fromNotification() }
+        } else if let files = info["files"] as? [String], !files.isEmpty {
             NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0) })
         } else if let link = info["link"] as? String, let url = URL(string: link) {
             NSWorkspace.shared.open(url)

@@ -21,6 +21,7 @@ let worker = DispatchQueue(label: "grabbit")
 var pending = 0
 var lastSaved: [String] = []
 var revision = 0
+var updateProgress: String?
 let statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
 
 func idleTitle() -> String { "Point at a post and press \(Config.shared.shortcut.display)" }
@@ -29,13 +30,13 @@ func idleTitle() -> String { "Point at a post and press \(Config.shared.shortcut
 func show(_ message: String, _ symbol: String) {
     revision += 1
     let id = revision
-    statusLine.title = message
+    statusLine.title = updateProgress ?? message
     item.button?.toolTip = message
     item.button?.title = pending > 0 ? " ↓\(pending)" : " " + symbol
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
         if revision == id && pending == 0 {
             item.button?.title = ""
-            statusLine.title = idleTitle()
+            statusLine.title = updateProgress ?? idleTitle()
         }
     }
 }
@@ -275,11 +276,12 @@ showLastItem.isEnabled = false
 _ = add("Open save folder", #selector(Actions.openFolder))
 menu.addItem(.separator())
 _ = add("Settings …", #selector(Actions.openSettings), key: ",")
+let updateItem = menu.addItem(withTitle: "Check for Updates …", action: #selector(Updater.performUpdate), keyEquivalent: "")
 _ = add("Set up browser extension …", #selector(Actions.setupBrowser))
 _ = add("Update download tools", #selector(Actions.updateTools))
 menu.addItem(.separator())
 _ = add("Quit Grabbit", #selector(Actions.quit), key: "q")
-statusLine.title = idleTitle()
+statusLine.title = updateProgress ?? idleTitle()
 
 // MARK: Settings window wiring
 
@@ -291,7 +293,7 @@ settings.tryShortcut = { shortcut in
         ? "\(shortcut.display) is already used by another app or by macOS. Pick another."
         : "That shortcut can't be used (error \(status))."
 }
-settings.onChange = { statusLine.title = idleTitle() }
+settings.onChange = { statusLine.title = updateProgress ?? idleTitle() }
 settings.runDoctor = { done in runEngine("doctor", timeout: 60) { done(($0?["checks"] as? [[String: Any]]) ?? []) } }
 settings.onUpdateTools = { done in
     show("Updating download tools …", "↻")
@@ -317,6 +319,21 @@ if getxattr(Bundle.main.bundlePath, "com.apple.quarantine", nil, 0, 0, 0) >= 0 {
     }
 }
 Notifier.shared.setup()
+DispatchQueue.main.async {
+    updateItem.target = Updater.shared
+    settings.appUpdateButton.target = Updater.shared
+    settings.appUpdateButton.action = #selector(Updater.performUpdate)
+    Updater.shared.changed = { title, progress in
+        updateItem.title = progress ?? title + " …"
+        settings.appUpdateButton.title = progress ?? title
+        settings.appUpdateButton.isEnabled = progress == nil
+        if updateProgress != progress {
+            updateProgress = progress
+            statusLine.title = progress ?? idleTitle()
+        }
+    }
+    Updater.shared.start()
+}
 // Keep the browser extension and its helper in step with this version of the app.
 BrowserBridge.copyExtension()
 BrowserBridge.installHosts()
@@ -327,7 +344,7 @@ if registered != noErr {
 }
 
 // First launch: a short welcome that picks the folder and connects the browser.
-Onboarding.shared.onFinish = { statusLine.title = idleTitle() }
+Onboarding.shared.onFinish = { statusLine.title = updateProgress ?? idleTitle() }
 if !Config.shared.setupDone || Config.shared.folder == nil {
     DispatchQueue.main.async { Onboarding.shared.show() }
 }

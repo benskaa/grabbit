@@ -22,6 +22,10 @@ cd grabbit
 ```
 This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts it in `~/Applications`. It needs Xcode's command-line tools (`xcode-select --install`). Run it again to update. Your settings are kept.
 
+## Updating
+
+Grabbit checks GitHub daily. Click the notification to update and restart, or choose **Check for Updates** in Settings or the menu bar. Grabbit verifies the disk image against the checksum in the same release. **Update download tools** updates the downloaders separately.
+
 ## Browsers
 
 | Browser | What Grabbit saves | Setup |
