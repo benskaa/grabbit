@@ -14,7 +14,7 @@ swiftc -O -target "$(uname -m)-apple-macos13" Sources/^main.swift(.) scripts/pre
     -o build/obj/preview
 VIDEO=()
 if command -v ffmpeg >/dev/null; then
-    ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=1280x720:rate=25" -t 42 -pix_fmt yuv420p \
+    ffmpeg -nostdin -v error -y -f lavfi -i "gradients=size=1280x720:rate=25:c0=0x1b263b:c1=0xe07a5f:c2=0xf2cc8f:n=3:speed=0.01" -t 42 -pix_fmt yuv420p \
         -c:v libx264 -preset ultrafast "$SAMPLES/clip.mp4" && VIDEO=("$PWD/$SAMPLES/clip.mp4")
 fi
 PREVIEW_HOME=$PWD/build/obj/preview-home

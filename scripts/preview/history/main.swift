@@ -119,22 +119,22 @@ var grabs: [Grab] = []
 func add(_ files: [String], _ page: String, _ site: String, _ account: String?, _ date: Date) {
     grabs.append(Grab(id: UUID().uuidString, date: date, files: files, page: page, site: site, account: account))
 }
-add([samplePicture("2026-12-21_@natgeo_Instagram_C0ffee_01.jpg", width: 1080, height: 1350, hue: 0.58),
-     samplePicture("2026-12-21_@natgeo_Instagram_C0ffee_02.jpg", width: 1080, height: 1350, hue: 0.62),
-     samplePicture("2026-12-21_@natgeo_Instagram_C0ffee_03.jpg", width: 1080, height: 1350, hue: 0.66)],
-    "https://www.instagram.com/p/C0ffee/", "Instagram", "natgeo", ago(0.2))
+add([samplePicture("2026-12-21_@fjordfilm_Instagram_C0ffee_01.jpg", width: 1080, height: 1350, hue: 0.58),
+     samplePicture("2026-12-21_@fjordfilm_Instagram_C0ffee_02.jpg", width: 1080, height: 1350, hue: 0.62),
+     samplePicture("2026-12-21_@fjordfilm_Instagram_C0ffee_03.jpg", width: 1080, height: 1350, hue: 0.66)],
+    "https://www.instagram.com/p/C0ffee/", "Instagram", "fjordfilm", ago(0.2))
 if let video {
-    let copy = samples.appendingPathComponent("2026-12-21_YouTube_dQw4w9WgXcQ_01.mp4")
+    let copy = samples.appendingPathComponent("2026-12-21_YouTube_Sample123_01.mp4")
     try? FileManager.default.removeItem(at: copy)
     try? FileManager.default.copyItem(at: video, to: copy)
-    add([copy.path], "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube", "@RickAstleyYT", ago(1.5))
+    add([copy.path], "https://www.youtube.com/watch?v=Sample123", "YouTube", "@paperboat", ago(1.5))
 }
 add([samplePicture("2026-12-21_X_1871_01.jpg", width: 1600, height: 900, hue: 0.08)],
-    "https://x.com/jack/status/1871", "X (Twitter)", "jack", ago(3))
+    "https://x.com/lanternco/status/1871", "X (Twitter)", "lanternco", ago(3))
 add([samplePicture("2026-12-20_Pinterest_9876_01.jpg", width: 736, height: 1104, hue: 0.92)],
-    "https://www.pinterest.com/pin/9876/", "Pinterest", "pinfan", ago(26))
+    "https://www.pinterest.com/pin/9876/", "Pinterest", "mossandpine", ago(26))
 add([samplePicture("2026-12-20_Reddit_abc123_01.jpg", width: 1200, height: 1200, hue: 0.33)],
-    "https://www.reddit.com/comments/abc123/", "Reddit", "spez", ago(30))
+    "https://www.reddit.com/comments/abc123/", "Reddit", "quietharbor", ago(30))
 add([samplePicture("2026-12-19_Web_8f2a_01.jpg", width: 2048, height: 1365, hue: 0.12)],
     "https://unsplash.com/photos/mountain", "unsplash.com", nil, ago(50))
 add([samplePicture("2026-12-18_Behance_999_01.jpg", width: 1400, height: 1050, hue: 0.75),
@@ -145,7 +145,7 @@ add([samplePicture("2026-12-17_Vimeo_7697_01.jpg", width: 1920, height: 800, hue
 
 // One on a drive that isn't connected, and one whose file was deleted.
 add(["/Volumes/GrabbitPreviewDrive/2026-12-16_Instagram_B0b_01.jpg"],
-    "https://www.instagram.com/p/B0b/", "Instagram", "magnumphotos", ago(120))
+    "https://www.instagram.com/p/B0b/", "Instagram", "tidepool", ago(120))
 add([samples.appendingPathComponent("deleted.jpg").path], "https://example.com/", "example.com", nil, ago(130))
 
 let history = History(file: samples.appendingPathComponent("history.json"), grabs: grabs)

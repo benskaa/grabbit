@@ -296,5 +296,129 @@ class Results(unittest.TestCase):
             self.assertEqual([Path(f).name for f in answer["files"]], [f"2026-12-21_{post['key']}_01.mp4"])
 
 
+class PartialPosts(unittest.TestCase):
+    """A post of several files where only some come through. The downloader is a shell stand-in."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.post = save.parse("https://instagram.com/p/abc/")
+
+    def grab(self, numbers, count=None, code=0, day="2026-12-21"):
+        script = "mkdir -p g; "
+        for n in numbers:
+            script += f"printf 'picture {n}' > g/{n}.jpg; "
+            if count:
+                script += f"""printf '{{"count": {count}}}' > g/{n}.jpg.json; """
+        commands = [(["/bin/sh", "-c", script + f"exit {code}"], "g")]
+        with mock.patch.object(save, "ROOT", self.folder), mock.patch.object(save, "load_config", dict), \
+                mock.patch.object(save, "build_commands", return_value=(commands, [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
+                mock.patch.object(save, "day", lambda: day):
+            return save.download(self.post)
+
+    def saved(self):
+        return sorted(p.read_text() for p in self.folder.iterdir())
+
+    def test_the_rest_is_fetched_by_a_later_grab(self):
+        first = self.grab([1, 2, 4], count=5, code=4)
+        self.assertEqual(first["message"], f"Saved 3 of 5 from Instagram to {self.folder.name}. "
+                                           "Grab it again to try the rest.")
+        self.assertEqual(first["reason"], "partial")
+        # Still short the next day: nothing is saved twice.
+        again = self.grab([1, 2, 3, 4], count=5, code=4, day="2026-12-22")
+        self.assertIn("Saved 4 of 5 ", again["message"])
+        self.assertEqual(len(self.saved()), 4)
+        whole = self.grab([1, 2, 3, 4, 5], count=5, day="2026-12-22")
+        self.assertEqual(whole["message"], f"Saved 5 from Instagram to {self.folder.name}")
+        self.assertEqual(self.saved(), [f"picture {n}" for n in range(1, 6)])
+        self.assertEqual(sorted(whole["files"]), sorted(str(p) for p in self.folder.iterdir()))
+        self.assertEqual(sorted(p.stem[-2:] for p in self.folder.iterdir()), ["01", "02", "03", "04", "05"])
+        self.assertTrue(self.grab([1], count=5)["message"].startswith("Already in"))
+
+    def test_a_downloader_error_without_a_count_is_said(self):
+        first = self.grab([1, 2], code=4)
+        self.assertIn("Saved 2 from Instagram", first["message"])
+        self.assertIn("Some files didn't come through.", first["message"])
+        self.assertIn("Saved 3 from", self.grab([1, 2, 3])["message"])
+        self.assertTrue(self.grab([1, 2, 3])["message"].startswith("Already in"))
+
+    def test_a_whole_post_is_not_marked(self):
+        # An error after every file arrived changes nothing.
+        self.assertIsNone(self.grab([1, 2], count=2, code=4)["reason"])
+        self.assertTrue(self.grab([1, 2], count=2)["message"].startswith("Already in"))
+
+    def test_page_readers_say_how_many_the_post_has(self):
+        def run(cmd, **kwargs):
+            if cmd[0] == "/usr/bin/curl":  # The post's page.
+                Path(cmd[cmd.index("-o") + 1]).write_text("page")
+                return subprocess.CompletedProcess(cmd, 0, "200", "")
+            return subprocess.CompletedProcess(cmd, 22)  # Every file fails but the first.
+
+        def command(link, referer, target):
+            if link.endswith("1"):
+                target.write_bytes(b"x")
+                return ["/usr/bin/curl", "-o", str(target)]
+            return ["fails"]
+
+        items = [["https://example.com/1"], ["https://example.com/2"]]
+        with mock.patch.dict(save.PAGES, {"linkedin": (lambda text, url: items, False)}), \
+                mock.patch.object(save, "file_command", lambda link, referer, target: ["get", link]), \
+                mock.patch.object(save, "name_by_type"), mock.patch.object(subprocess, "run", run):
+            save.page_main(["linkedin", "https://example.com/post", str(self.folder / "p")])
+        self.assertEqual(save.expected_files(self.folder, "p"), 2)
+
+
+class ToolUpdate(unittest.TestCase):
+    """update() with a stand-in for pip."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.support = Path(temp.name)
+        (self.support / "vendor").mkdir()
+        (self.support / "vendor/old").touch()
+        (self.support / "last-update").write_text("1")
+        self.installed = []
+        patch = mock.patch.multiple(save, SUPPORT=self.support, BUNDLED=False, ytdlp_command=lambda: ["y"],
+                                    gallery_command=lambda: ["g"], downloader_versions=lambda: ["1", "1"])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def pip(self, cmd, code=0, **kwargs):
+        self.assertGreater(kwargs["timeout"], 0)
+        target = Path(cmd[cmd.index("--target") + 1])
+        self.installed.append(cmd[cmd.index("--target") + 2:])
+        for package in ("yt_dlp", "gallery_dl", "yt_dlp-2027.1.2.dist-info"):
+            (target / package).mkdir(parents=True, exist_ok=True)
+        (target / "yt_dlp-2027.1.2.dist-info/METADATA").write_text(
+            "Requires-Dist: yt-dlp-ejs==0.9.1; extra == 'default'\n")
+        return subprocess.CompletedProcess(cmd, code, "", "")
+
+    def test_installs_the_solver_that_yt_dlp_names(self):
+        with mock.patch.object(subprocess, "run", self.pip):
+            self.assertTrue(save.update()["ok"])
+        self.assertNotIn("yt-dlp-ejs", self.installed[0])
+        self.assertEqual(self.installed[1], ["yt-dlp-ejs==0.9.1"])
+        self.assertFalse((self.support / "vendor/old").exists())
+
+    def test_failed_install_keeps_the_working_copy(self):
+        with mock.patch.object(subprocess, "run", lambda cmd, **kw: self.pip(cmd, code=1, **kw)):
+            self.assertFalse(save.update()["ok"])
+        self.assertTrue((self.support / "vendor/old").exists())
+        self.assertFalse((self.support / "vendor.new").exists())
+
+    def test_waiting_for_a_download_gives_up_and_tries_later(self):
+        with mock.patch.object(subprocess, "run", self.pip), mock.patch.object(save, "UPDATE_SECONDS", 1), \
+                save.tool_lock(save.fcntl.LOCK_SH):
+            answer = save.update()
+        self.assertEqual(answer["message"], "Still downloading. The tools will update later.")
+        self.assertTrue(answer["ok"])
+        self.assertTrue((self.support / "vendor/old").exists())
+        self.assertFalse((self.support / "vendor.new").exists())
+        self.assertFalse((self.support / "last-update").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

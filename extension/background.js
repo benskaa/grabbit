@@ -18,7 +18,7 @@ const ALL_SITES = { origins: ["<all_urls>"] }
 const NO_ACCESS = "no-host-permission"
 let port = null
 let retryDelay = 1000
-let state = { connected: false, error: "Connecting to Grabbit …" }
+let state = { connected: false, error: "Connecting to Grabbit…" }
 
 function connect() {
     if (port) return
