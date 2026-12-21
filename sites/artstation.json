@@ -1,0 +1,23 @@
+{
+  "name": "ArtStation",
+  "key": "ArtStation",
+  "download": { "methods": ["gallery"] },
+  "rules": [
+    {
+      "host": "(?:[\\w-]+\\.)?artstation\\.com",
+      "url": "/(?:artwork|projects)/(\\w+)/?",
+      "id": "$1",
+      "canonical": "https://www.artstation.com/artwork/$1"
+    },
+    {
+      "host": "artstn\\.co",
+      "url": "/p/(\\w+)/?",
+      "id": "$1",
+      "canonical": "https://www.artstation.com/artwork/$1"
+    }
+  ],
+  "capture": {
+    "cards": ["projects-list-item", ".gallery-grid-item", ".project-image", "[class*='project-item']"],
+    "links": ["a[href*='/artwork/']", "a[href*='/projects/']"]
+  }
+}

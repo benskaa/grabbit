@@ -1,0 +1,17 @@
+{
+  "name": "Dribbble",
+  "key": "Dribbble",
+  "download": { "methods": ["page"], "page": "dribbble" },
+  "rules": [
+    {
+      "host": "dribbble\\.com",
+      "url": "/shots/(\\d+)(?:-[^/]*)?/?",
+      "id": "$1",
+      "canonical": "https://dribbble.com/shots/$1"
+    }
+  ],
+  "capture": {
+    "cards": ["[data-shot-item]", "li[id^='screenshot-']", ".shot2-item", ".shot-thumbnail"],
+    "links": ["a[href*='/shots/']"]
+  }
+}

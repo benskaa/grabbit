@@ -29,6 +29,18 @@ const link = await tab.evaluate(() => {
             return ""
         }
 
+        // The link a `links` entry finds on an element: its href, the href of the closest `up`, or a
+        // link built from an attribute. For that, the first group of `match` goes into `url` as $1,
+        // for sites that only keep a post's id in the page, like TikTok's feed.
+        function linkOf(entry, element) {
+            if (typeof entry === "string") return element.href || element.getAttribute("href")
+            const target = entry.up ? element.closest(entry.up) : element
+            if (!target) return ""
+            if (!entry.attr) return target.href || target.getAttribute("href")
+            const m = new RegExp(entry.match || "^(.+)$").exec(target.getAttribute(entry.attr) || "")
+            return m ? expand(entry.url || "$1", m) : ""
+        }
+
         // A known site: the post under the pointer, or the open post. Its rules come from sites/*.json.
         function known(site) {
             const capture = site.capture || {}
@@ -50,9 +62,10 @@ const link = await tab.evaluate(() => {
                 const found = new Set()
                 for (const entry of capture.links || []) {
                     const selector = typeof entry === "string" ? entry : entry.sel
-                    for (const element of card.querySelectorAll(selector)) {
-                        const target = typeof entry === "string" || !entry.up ? element : element.closest(entry.up)
-                        const found1 = normalize(site, target?.href || target?.getAttribute("href"))
+                    // The card itself counts too, for sites that keep the post's id on it.
+                    const elements = [...(card.matches(selector) ? [card] : []), ...card.querySelectorAll(selector)]
+                    for (const element of elements) {
+                        const found1 = normalize(site, linkOf(entry, element))
                         if (found1) found.add(found1)
                     }
                     if (found.size && !capture.singleLinkInCard) return [...found][0]

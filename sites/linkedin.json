@@ -1,0 +1,33 @@
+{
+  "name": "LinkedIn",
+  "key": "LinkedIn",
+  "download": { "methods": ["page", "video"], "page": "linkedin" },
+  "rules": [
+    {
+      "host": "linkedin\\.com",
+      "url": "/(?:embed/)?feed/update/urn:li:(activity|share|ugcPost):(\\d+)/?",
+      "id": "$2",
+      "canonical": "https://www.linkedin.com/feed/update/urn:li:$1:$2/"
+    },
+    {
+      "host": "linkedin\\.com",
+      "url": "/posts/[^/]+?-(activity|share|ugcPost)-(\\d+)-[\\w-]{4}/?",
+      "id": "$2",
+      "canonical": "https://www.linkedin.com/feed/update/urn:li:$1:$2/"
+    }
+  ],
+  "capture": {
+    "cards": [
+      "[role='listitem'][componentkey^='update-card']", "[data-urn^='urn:li:activity:']",
+      "[data-id^='urn:li:activity:']"
+    ],
+    "links": [
+      "a[href*='/feed/update/urn:li:']",
+      "a[href*='/posts/']",
+      { "sel": "[data-urn^='urn:li:activity:']", "attr": "data-urn", "match": "^urn:li:activity:(\\d+)$", "url": "https://www.linkedin.com/feed/update/urn:li:activity:$1/" },
+      { "sel": "[data-id^='urn:li:activity:']", "attr": "data-id", "match": "^urn:li:activity:(\\d+)$", "url": "https://www.linkedin.com/feed/update/urn:li:activity:$1/" },
+      { "sel": "[id^='translatable-commentary-']", "attr": "id", "match": "\\bshareId=(\\d+)", "url": "https://www.linkedin.com/feed/update/urn:li:share:$1/" },
+      { "sel": "[id^='translatable-commentary-']", "attr": "id", "match": "\\buserGeneratedContentId=(\\d+)", "url": "https://www.linkedin.com/feed/update/urn:li:ugcPost:$1/" }
+    ]
+  }
+}

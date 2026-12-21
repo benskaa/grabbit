@@ -1,0 +1,53 @@
+{
+  "name": "TikTok",
+  "key": "TikTok",
+  "download": {
+    "methods": ["video", "gallery"],
+    "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]
+  },
+  "rules": [
+    {
+      "host": "tiktok\\.com",
+      "url": "/@([\\w.-]+)/photo/(\\d+)/?",
+      "id": "$2",
+      "canonical": "https://www.tiktok.com/@$1/photo/$2",
+      "method": "gallery"
+    },
+    {
+      "host": "tiktok\\.com",
+      "url": "/@([\\w.-]+)/video/(\\d+)/?",
+      "id": "$2",
+      "canonical": "https://www.tiktok.com/@$1/video/$2"
+    },
+    {
+      "host": "tiktok\\.com",
+      "url": "/(?:share/video|embed(?:/v2)?)/(\\d+)/?",
+      "id": "$1",
+      "canonical": "https://www.tiktok.com/share/video/$1"
+    },
+    {
+      "host": "v[mt]\\.tiktok\\.com",
+      "url": "/(\\w+)/?",
+      "id": "$1",
+      "canonical": "https://vm.tiktok.com/$1/"
+    },
+    {
+      "host": "tiktok\\.com",
+      "url": "/t/(\\w+)/?",
+      "id": "$1",
+      "canonical": "https://www.tiktok.com/t/$1/"
+    }
+  ],
+  "capture": {
+    "cards": [
+      "[data-e2e='user-post-item']", "article[data-e2e='recommend-list-item-container']",
+      "[data-e2e='search_top-item']", "[data-e2e='search_video-item']", "[data-e2e='explore-item']"
+    ],
+    "links": [
+      "a[href*='/video/']",
+      "a[href*='/photo/']",
+      { "sel": "[data-player-item-id]", "attr": "data-player-item-id", "match": "^(\\d+)$", "url": "https://www.tiktok.com/share/video/$1" },
+      { "sel": "[data-spacer-item-id]", "attr": "data-spacer-item-id", "match": "^(\\d+)$", "url": "https://www.tiktok.com/share/video/$1" }
+    ]
+  }
+}

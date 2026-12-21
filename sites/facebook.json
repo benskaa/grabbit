@@ -1,0 +1,65 @@
+{
+  "name": "Facebook",
+  "key": "FB",
+  "download": {
+    "methods": ["gallery", "video"],
+    "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]
+  },
+  "rules": [
+    {
+      "host": "facebook\\.com",
+      "url": "/reel/(\\d+)/?",
+      "id": "$1",
+      "canonical": "https://www.facebook.com/reel/$1",
+      "method": "video"
+    },
+    {
+      "host": "facebook\\.com",
+      "url": "/watch/?\\?(?:.*&)?v=(\\d+)(?:&.*)?",
+      "query": true,
+      "id": "$1",
+      "canonical": "https://www.facebook.com/watch/?v=$1",
+      "method": "video"
+    },
+    {
+      "host": "facebook\\.com",
+      "url": "/[\\w.-]+/videos/(?:[\\w.%-]+/)?(\\d+)/?",
+      "id": "$1",
+      "canonical": "https://www.facebook.com/watch/?v=$1",
+      "method": "video"
+    },
+    {
+      "host": "facebook\\.com",
+      "url": "/photo(?:\\.php|/)?\\?(?:.*&)?fbid=(\\d+)(?:&.*)?",
+      "query": true,
+      "id": "$1",
+      "canonical": "https://www.facebook.com/photo/?fbid=$1",
+      "method": "gallery"
+    },
+    {
+      "host": "facebook\\.com",
+      "url": "/[\\w.-]+/photos/(?:[\\w.-]+/)?(\\d+)/?",
+      "id": "$1",
+      "canonical": "https://www.facebook.com/photo/?fbid=$1",
+      "method": "gallery"
+    },
+    {
+      "host": "facebook\\.com",
+      "url": "/([\\w.-]+)/posts/(pfbid\\w+|\\d+)/?",
+      "id": "$2",
+      "canonical": "https://www.facebook.com/$1/posts/$2"
+    },
+    {
+      "host": "facebook\\.com",
+      "url": "/groups/([\\w.-]+)/(?:posts|permalink)/(\\d+)/?",
+      "id": "$2",
+      "canonical": "https://www.facebook.com/groups/$1/posts/$2"
+    }
+  ],
+  "capture": {
+    "cards": ["[data-video-id]"],
+    "links": [
+      { "sel": "[data-video-id]", "attr": "data-video-id", "match": "^(\\d+)$", "url": "https://www.facebook.com/watch/?v=$1" }
+    ]
+  }
+}

@@ -48,12 +48,19 @@ class Sites(unittest.TestCase):
                         self.assertIn(field, rule)
                     re.compile(rule["host"])
                     re.compile(rule["url"])
-                    self.assertIn(rule.get("method", "direct"), ("direct",))
-                for method in site.get("download", {}).get("methods", []):
-                    self.assertIn(method, ("gallery", "video", "direct"))
+                    self.assertIn(rule.get("method", "direct"), ("direct", "gallery", "video", "page"))
+                download = site.get("download", {})
+                methods = download.get("methods", []) + [r["method"] for r in site["rules"] if "method" in r]
+                for method in methods:
+                    self.assertIn(method, ("gallery", "video", "direct", "page"))
+                if "page" in methods:
+                    self.assertIn(download.get("page"), save.PAGES)
                 capture = site.get("capture", {})
                 for link in capture.get("links", []):
                     self.assertTrue(isinstance(link, str) or "sel" in link)
+                    if isinstance(link, dict) and "attr" in link:
+                        re.compile(link.get("match", "^(.+)$"))
+                        self.assertTrue(link["url"].startswith("https://"))
 
     def test_every_site_has_a_test_case(self):
         covered = {save.parse(c["url"])["site"]["name"] for c in CASES if c["key"]}
@@ -577,3 +584,224 @@ class Pictures(unittest.TestCase):
             self.assertIsNone(save.page_picture(page, "https://example.com/"))
             page.write_text("<p>no picture</p>")
             self.assertIsNone(save.page_picture(page, "https://example.com/"))
+
+
+class MoreSites(unittest.TestCase):
+    """TikTok, Facebook, LinkedIn, Threads, Dribbble and ArtStation."""
+
+    def test_methods_per_link(self):
+        cases = {
+            "https://www.tiktok.com/@nasa/video/7720719284049022221": ["video", "gallery"],
+            "https://www.tiktok.com/@nasa/photo/7720374260904037646": ["gallery"],
+            "https://vm.tiktok.com/ZMabc123/": ["video", "gallery"],
+            "https://www.facebook.com/reel/1167305395752889": ["video"],
+            "https://www.facebook.com/watch/?v=452499129200583": ["video"],
+            "https://www.facebook.com/photo/?fbid=1726643318831037": ["gallery"],
+            "https://www.facebook.com/NASA/posts/pfbid02Z98C4": ["gallery", "video"],
+            "https://www.linkedin.com/feed/update/urn:li:activity:7539091194685865985/": ["page", "video"],
+            "https://www.threads.com/@nasa/post/DgqUeutEh_9": ["page"],
+            "https://dribbble.com/shots/27998324": ["page"],
+            "https://www.artstation.com/artwork/XaG1Aa": ["gallery"],
+        }
+        for url, methods in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(save.parse(url)["methods"], methods)
+
+    def test_linkedin_slug_with_dash_in_suffix(self):
+        post = save.parse("https://www.linkedin.com/posts/a_fun-activity-ideas-activity-7539710996236374017-7-d_")
+        self.assertEqual(post["key"], "LinkedIn_7539710996236374017")
+
+    def test_larger_artstation(self):
+        base = "https://cdnb.artstation.com/p/assets/images/images/105/033/351/20261221071347/{}/tooth-wu-1.jpg?1797858827"
+        self.assertEqual(save.larger(base.format("small_square")),
+                         [base.format("8k"), base.format("4k"), base.format("large")])
+        self.assertEqual(save.larger(base.format("4k")), [base.format("8k")])
+        self.assertEqual(save.larger(base.format("8k")), [])
+        plain = "https://cdna.artstation.com/p/assets/images/images/012/345/678/medium/a.png"
+        self.assertEqual(save.larger(plain), [plain.replace("/medium/", "/8k/"), plain.replace("/medium/", "/4k/"),
+                                              plain.replace("/medium/", "/large/")])
+        # Covers are cropped thumbnails of their own, with no larger sizes.
+        self.assertEqual(save.larger("https://cdnb.artstation.com/p/assets/covers/images/105/024/095/small_square/x.jpg"), [])
+
+    def test_larger_dribbble(self):
+        self.assertEqual(save.larger("https://cdn.dribbble.com/userupload/50019095/file/60e39aac.png?crop=0x0-1600x1200&resize=400x300"),
+                         ["https://cdn.dribbble.com/userupload/50019095/file/60e39aac.png"])
+        self.assertEqual(save.larger("https://cdn.dribbble.com/users/1/screenshots/2/media/abc.png?compress=1&resize=400x300"),
+                         ["https://cdn.dribbble.com/users/1/screenshots/2/media/abc.png"])
+        self.assertEqual(save.larger("https://cdn.dribbble.com/users/1/screenshots/2/shot_1x.png"),
+                         ["https://cdn.dribbble.com/users/1/screenshots/2/shot.png"])
+        self.assertEqual(save.larger("https://cdn.dribbble.com/userupload/50019095/file/60e39aac.png"), [])
+        self.assertEqual(save.larger("https://cdn.dribbble.com/assets/logo.svg?x=1"), [])
+
+    def test_generic_dribbble_picture_tries_the_original_first(self):
+        post = save.generic("https://cdn.dribbble.com/userupload/1/file/a.png?resize=400x300#grabbit-from="
+                            "https%3A%2F%2Fdribbble.com%2Fshots%2Fpopular")
+        with tempfile.TemporaryDirectory() as tmp:
+            commands, _ = save.build_commands(post, tmp, {})
+        self.assertEqual([c[-1] for c, _ in commands], ["https://cdn.dribbble.com/userupload/1/file/a.png",
+                                                       "https://cdn.dribbble.com/userupload/1/file/a.png?resize=400x300"])
+
+
+LINKEDIN_IMAGES = """<html><head><script type="application/ld+json">{"@context":"http://schema.org",
+"@type":"SocialMediaPosting","image":[{"url":"https://media.licdn.com/dms/image/v2/A/image-shrink_1280/0/1?e=1&amp;t=x","@type":"ImageObject"},
+{"url":"https://media.licdn.com/dms/image/v2/B/image-shrink_1280/0/2?e=1","@type":"ImageObject"}]}</script></head>
+<body><img data-delayed-url="https://media.licdn.com/dms/image/v2/C/company-logo_100_100/0/3"></body></html>"""
+
+LINKEDIN_VIDEO = """<script type="application/ld+json">{"@type":"VideoObject",
+"contentUrl":"https://dms.licdn.com/playlist/vid/v2/VID1/mp4-640p-30fp-crf28/mp4-640p-30fp-crf28/0/1?e=1"}</script>
+<video data-sources="[{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/VID1/mp4-640p-30fp-crf28/x/0/1?e=1&quot;,&quot;type&quot;:&quot;video/mp4&quot;,&quot;data-bitrate&quot;:1001934},
+{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/VID1/mp4-720p-30fp-crf28/x/0/2?e=1&quot;,&quot;type&quot;:&quot;video/mp4&quot;,&quot;data-bitrate&quot;:1002603}]"></video>
+<video data-sources="[{&quot;src&quot;:&quot;https://dms.licdn.com/playlist/vid/v2/OTHER/mp4-1080p/x/0/3&quot;}]"></video>"""
+
+THREADS = """<script type="application/json" data-sjs>{"require":[["x",{"thread_items":[{"post":{
+"code":"OTHER","image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/other.jpg","width":1080,"height":1080}]}}},
+{"post":{"code":"CAROUSEL1","carousel_media":[
+ {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/a-640.jpg","width":640,"height":800},
+                                    {"url":"https://scontent.cdninstagram.com/a-1080.jpg","width":1080,"height":1350}]},"video_versions":null},
+ {"image_versions2":{"candidates":[{"url":"https://scontent.cdninstagram.com/b-poster.jpg","width":640,"height":640}]},
+  "video_versions":[{"type":101,"url":"https://scontent.cdninstagram.com/b-480.mp4","width":480,"height":480},
+                    {"type":102,"url":"https://scontent.cdninstagram.com/b-960.mp4","width":960,"height":960}]}]}}]}]]}</script>
+<script type="application/json">{"text":{"code":"TEXTONLY","image_versions2":{"candidates":[]},"video_versions":null,"carousel_media":null}}</script>"""
+
+DRIBBBLE = """<script>
+//<![CDATA[
+window.__INITIAL_STATE__ = {"componentName":"contentBlocksApp","props":{"contentBlocks":{"results":[
+{"contentType":"image","userUploadsAttributes":[{"fileDetails":{"id":"userupload/1/file/a.png"},
+ "originalUrl":"https://cdn.dribbble.com/userupload/1/file/a.png","largeVideoUrl":null}]},
+{"contentType":"video","userUploadsAttributes":[{"fileDetails":{"id":"userupload/2/file/b.mp4"},
+ "originalUrl":"https://cdn.dribbble.com/userupload/2/file/b.mp4","largeVideoUrl":"https://cdn.dribbble.com/userupload/2/file/large-b.mp4"}]},
+{"contentType":"image","userUploadsAttributes":[{"fileDetails":{"id":"userupload/3/file/c.jpg"}}]},
+{"contentType":"text","content":{"text":"x"}}]}}};
+//]]>
+</script>"""
+
+
+class PageReaders(unittest.TestCase):
+    """The readers for sites Grabbit reads the post page of."""
+
+    def test_linkedin_pictures(self):
+        self.assertEqual(save.linkedin_media(LINKEDIN_IMAGES, "https://www.linkedin.com/feed/update/urn:li:activity:1/"),
+                         [["https://media.licdn.com/dms/image/v2/A/image-shrink_1280/0/1?e=1&amp;t=x"],
+                          ["https://media.licdn.com/dms/image/v2/B/image-shrink_1280/0/2?e=1"]])
+        one = LINKEDIN_IMAGES.replace('"image":[', '"image":').replace(',\n{"url":"https://media.licdn.com/dms/image/v2/B/image-shrink_1280/0/2?e=1","@type":"ImageObject"}]', "")
+        self.assertEqual(len(save.linkedin_media(one, "")), 1)
+
+    def test_linkedin_video_largest_first(self):
+        self.assertEqual(save.linkedin_media(LINKEDIN_VIDEO, ""), [[
+            "https://dms.licdn.com/playlist/vid/v2/VID1/mp4-720p-30fp-crf28/x/0/2?e=1",
+            "https://dms.licdn.com/playlist/vid/v2/VID1/mp4-640p-30fp-crf28/x/0/1?e=1",
+            "https://dms.licdn.com/playlist/vid/v2/VID1/mp4-640p-30fp-crf28/mp4-640p-30fp-crf28/0/1?e=1"]])
+
+    def test_linkedin_text_post(self):
+        self.assertEqual(save.linkedin_media('<script type="application/ld+json">{"@type":"SocialMediaPosting"}</script>', ""), [])
+        self.assertEqual(save.linkedin_media("<html></html>", ""), [])
+
+    def test_threads_carousel(self):
+        found = save.threads_media(THREADS, "https://www.threads.com/@nasa/post/CAROUSEL1")
+        self.assertEqual(found, [
+            ["https://scontent.cdninstagram.com/a-1080.jpg", "https://scontent.cdninstagram.com/a-640.jpg"],
+            ["https://scontent.cdninstagram.com/b-960.mp4", "https://scontent.cdninstagram.com/b-480.mp4"]])
+        self.assertEqual(save.threads_media(THREADS, "https://www.threads.com/@nasa/post/OTHER"),
+                         [["https://scontent.cdninstagram.com/other.jpg"]])
+        self.assertEqual(save.threads_media(THREADS, "https://www.threads.com/@nasa/post/TEXTONLY"), [])
+        self.assertEqual(save.threads_media(THREADS, "https://www.threads.com/@nasa/post/MISSING"), [])
+
+    def test_dribbble_originals(self):
+        self.assertEqual(save.dribbble_media(DRIBBBLE, "https://dribbble.com/shots/1"), [
+            ["https://cdn.dribbble.com/userupload/1/file/a.png"],
+            ["https://cdn.dribbble.com/userupload/2/file/b.mp4", "https://cdn.dribbble.com/userupload/2/file/large-b.mp4"],
+            ["https://cdn.dribbble.com/userupload/3/file/c.jpg"]])
+
+    def test_dribbble_older_shot(self):
+        page = '<meta property="og:image" content="https://cdn.dribbble.com/users/1/screenshots/2/shot.png?resize=400x300&amp;vertical=center">'
+        self.assertEqual(save.dribbble_media(page, "https://dribbble.com/shots/2"),
+                         [["https://cdn.dribbble.com/users/1/screenshots/2/shot.png",
+                           "https://cdn.dribbble.com/users/1/screenshots/2/shot.png?resize=400x300&vertical=center"]])
+        self.assertEqual(save.dribbble_media("<html></html>", ""), [])
+
+    def commands(self, url, config):
+        post = save.parse(url)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(save, "has_cookies", return_value=True), \
+                mock.patch.object(save, "ytdlp_command", return_value=["yt-dlp"]):
+            commands, missing = save.build_commands(post, tmp, config)
+        return commands
+
+    def test_page_command(self):
+        commands = self.commands("https://www.threads.com/@nasa/post/DgqUeutEh_9", {"cookiesFrom": "chrome"})
+        self.assertEqual(len(commands), 1)
+        cmd, sub = commands[0]
+        self.assertEqual(sub, "p")
+        self.assertEqual(cmd[1:3], ["-I", "-c"])
+        self.assertEqual(cmd[5:7], ["threads", "https://www.threads.com/@nasa/post/DgqUeutEh_9"])
+        self.assertTrue(cmd[7].endswith("/p"))
+        self.assertEqual(cmd[8:], [])  # Threads reads the page without the login.
+
+    def test_dribbble_page_borrows_the_login(self):
+        cmd, _ = self.commands("https://dribbble.com/shots/27998324", {"cookiesFrom": "chrome"})[0]
+        self.assertEqual(cmd[8:], ["--cookies-from-browser", "chrome"])
+        cmd, _ = self.commands("https://dribbble.com/shots/27998324", {})[0]
+        self.assertEqual(cmd[8:], [])
+
+    def test_linkedin_page_then_video(self):
+        commands = self.commands("https://www.linkedin.com/feed/update/urn:li:activity:7539091194685865985/", {})
+        self.assertEqual([sub for _, sub in commands], ["p", "v"])
+        self.assertEqual(commands[1][0][-1], "https://www.linkedin.com/feed/update/urn:li:activity:7539091194685865985/")
+
+    def test_page_main_saves_every_file(self):
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+        asked = []
+        real_run = save.subprocess.run
+
+        def curl(cmd, **kw):
+            if cmd[0] != "/usr/bin/curl":
+                return real_run(cmd, **kw)  # `file`, which names what arrived.
+            target = Path(cmd[cmd.index("-o") + 1])
+            asked.append(cmd[-1])
+            if cmd[-1].startswith("https://www.threads.com/"):
+                target.write_text(THREADS)
+                return mock.Mock(returncode=0, stdout="200", stderr="")
+            if "a-1080" in cmd[-1]:
+                return mock.Mock(returncode=22)  # The largest one fails, the next size is used.
+            target.write_bytes(png)
+            return mock.Mock(returncode=0)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save.subprocess, "run", curl):
+            code = save.page_main(["threads", "https://www.threads.com/@nasa/post/CAROUSEL1", tmp + "/p"])
+            names = sorted(p.name for p in (Path(tmp) / "p").iterdir())
+        self.assertEqual(code, 0)
+        self.assertEqual(names, ["001.png", "002.png"])
+        self.assertEqual(asked[1:], ["https://scontent.cdninstagram.com/a-1080.jpg", "https://scontent.cdninstagram.com/a-640.jpg",
+                                     "https://scontent.cdninstagram.com/b-960.mp4"])
+
+    def test_page_main_errors(self):
+        def answer(code, text=""):
+            def curl(cmd, **kw):
+                Path(cmd[cmd.index("-o") + 1]).write_text(text)
+                return mock.Mock(returncode=0, stdout=code, stderr="")
+            return curl
+        for code, text, reason in (("202", "", "check"), ("404", "", "missing"), ("200", "<html></html>", "nomedia")):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(save.subprocess, "run", answer(code, text)), \
+                    mock.patch("sys.stderr", new_callable=__import__("io").StringIO) as err:
+                self.assertEqual(save.page_main(["dribbble", "https://dribbble.com/shots/1", tmp + "/p"]), 1)
+                self.assertEqual(save.explain([err.getvalue()], [])[0], reason)
+
+
+class Overrides(unittest.TestCase):
+    """GRABBIT_SUPPORT and GRABBIT_FOLDER keep tests out of the real settings and save folder."""
+
+    def test_environment(self):
+        import subprocess, sys
+        with tempfile.TemporaryDirectory() as tmp:
+            support, folder = Path(tmp) / "support", Path(tmp) / "saved"
+            support.mkdir()
+            (support / "config.json").write_text(json.dumps({"folder": str(Path(tmp) / "from-config")}))
+            script = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('s', sys.argv[1]); "
+                      "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.SUPPORT); print(m.ROOT)")
+            run = lambda env: subprocess.run([sys.executable, "-I", "-c", script, str(ROOT / "save.py")],
+                                             capture_output=True, text=True, env=env, check=True).stdout.split("\n")
+            out = run({"HOME": tmp, "GRABBIT_SUPPORT": str(support), "GRABBIT_FOLDER": str(folder)})
+            self.assertEqual(out[:2], [str(support), str(folder)])
+            out = run({"HOME": tmp, "GRABBIT_SUPPORT": str(support)})
+            self.assertEqual(out[:2], [str(support), str(Path(tmp) / "from-config")])

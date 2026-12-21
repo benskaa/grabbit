@@ -1,0 +1,20 @@
+{
+  "name": "Threads",
+  "key": "Threads",
+  "download": { "methods": ["page"], "page": "threads" },
+  "rules": [
+    {
+      "host": "threads\\.(?:com|net)",
+      "url": "/@([\\w.]+)/post/([\\w-]+)(?:/media)?/?",
+      "id": "$2",
+      "canonical": "https://www.threads.com/@$1/post/$2"
+    }
+  ],
+  "capture": {
+    "cards": ["[data-pressable-container]"],
+    "links": [
+      { "sel": "a[href*='/post/'] time", "up": "a" },
+      "a[href*='/post/']"
+    ]
+  }
+}
