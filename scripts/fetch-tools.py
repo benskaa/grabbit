@@ -147,9 +147,13 @@ def main():
     arches = sys.argv[2:]
     host = "arm64" if platform.machine() == "arm64" else "x86_64"
     exes = {arch: python(resources, arch) for arch in arches}
-    # pip has to run on this Mac, so use the Python that matches it (or the system one).
-    runner = exes.get(host) or Path(sys.executable)
-    packages(resources, runner)
+    # pip has to run on this Mac with Python 3.12. Apple's 3.9 refuses yt-dlp, so when building for
+    # the other processor type, unpack this Mac's Python next to the build just to run pip.
+    if host in exes:
+        packages(resources, exes[host])
+    else:
+        with tempfile.TemporaryDirectory(dir=resources.parent) as tmp:
+            packages(resources, python(Path(tmp), host))
     ytdlp(resources)
     ffmpeg(resources, arches)
     print("Tools ready in", resources)

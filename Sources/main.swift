@@ -303,9 +303,10 @@ if registered != noErr {
     show("\(Config.shared.shortcut.display) is taken. Open Settings to pick another.", "!")
 }
 
-// First launch: show the settings, so the user picks a folder and a shortcut.
+// First launch: a short welcome that picks the folder and connects the browser.
+Onboarding.shared.onFinish = { statusLine.title = idleTitle() }
 if !Config.shared.setupDone || Config.shared.folder == nil {
-    DispatchQueue.main.async { settings.show() }
+    DispatchQueue.main.async { Onboarding.shared.show() }
 }
 
 // Keep the download tools fresh. Sites change often, and so do the downloaders.
