@@ -8,6 +8,13 @@ Works on any website: point at a picture or a video and that file is saved. Inst
 
 Point at a post in a feed and that post is saved. Otherwise the page you are on is saved. On other sites, Grabbit saves the largest version of the picture under the pointer, or the video. Images keep full resolution. Video is saved as H.264 MP4, so it opens in Premiere and QuickTime.
 
+What was grabbed gets a thin outline in the page for half a second. While a video downloads, the menu bar shows how far it is (↓ 42%). **Cancel Download** in the menu stops it.
+
+## History and folders
+- **History …** (⌘Y in the menu) shows everything Grabbit saved, newest first, with the site, the account and the date. Search by site, account or file name. Drag a thumbnail into Finder, Premiere or Photoshop to use the file. Double-click opens it, Space shows it in Quick Look. Right-click to show it in Finder, open the post it came from, copy a credit line (*Photo: @natgeo / Instagram*) or remove it from the history. The history keeps the last 500 grabs and forgets files you have deleted.
+- **Recent** in the menu shows the last five. Click one to show it in Finder.
+- **Save To** in the menu switches between the folders you have saved to lately, one per project. The next grab goes to the folder with the check mark.
+
 ## Install
 
 **From a DMG** (when a release is available): download the one for your Mac (*Apple silicon* or *Intel*), open it and drag Grabbit to Applications. Everything Grabbit needs is inside. Nothing else to install.
@@ -42,6 +49,7 @@ The extension only talks to the Grabbit app on your Mac. It reads the page when 
 Menu-bar icon → **Settings …**
 - **Shortcut:** click it and press the keys you want. Grabbit tells you if another app already uses them.
 - **Save to:** the folder for everything Grabbit saves. Asked on first launch.
+- **File names:** *Date, site and post* (`2026-12-21_Instagram_C0ffee_01.jpg`), or with the account when the site tells it (`2026-12-21_@natgeo_Instagram_C0ffee_01.jpg`, or the account first). Grabbit knows a post it already has under any of them.
 - **Video quality:** *Compatible* is H.264 up to 1080p. *Best available* can be VP9 or AV1 in 4K.
 - **Browser:** shows where the extension is connected.
 - **Use login:** for posts that need you to be logged in, like private Instagram accounts. Pick the browser you're logged in with, and Grabbit borrows its cookies while downloading. Off by default. macOS may ask once for access to that browser's Keychain item. The cookies stay on your Mac.
@@ -63,6 +71,8 @@ Grabbit is for collecting references you're allowed to keep. Respect copyright a
 python3 -I -m unittest discover -s tests   # link rules, site files, error messages, extension build
 cd tests && npm install && npm test         # the pointer logic, on small fake pages
 scripts/build-app.sh --no-tools             # quick build into build/Grabbit.app
+scripts/check-engine.sh                     # the app's side of progress and Cancel, with a stand-in engine
+scripts/render-previews.sh                  # History window, Settings and menus offscreen into build/previews
 ```
 
 | Path | What it is |
