@@ -1,0 +1,74 @@
+import AppKit
+
+/// The Save To and Recent submenus of the menu-bar menu. Rebuilt each time the menu opens.
+enum Menus {
+    /// Recent folders, the current one checked, then Choose Folder … and Clear List.
+    /// Each folder item carries its URL as representedObject.
+    static func fillSaveTo(_ menu: NSMenu, folders: [URL], current: URL, target: AnyObject,
+                           pick: Selector, choose: Selector, clear: Selector) {
+        menu.removeAllItems()
+        let list = folders.contains(where: { same($0, current) }) ? folders : [current] + folders
+        let names = list.map { $0.lastPathComponent }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        for (index, folder) in list.enumerated() {
+            // Two folders with the same name get their parent folder after it.
+            var title = names[index]
+            if names.filter({ $0 == title }).count > 1 {
+                title += " \u{2013} " + folder.deletingLastPathComponent().lastPathComponent
+            }
+            let item = menu.addItem(withTitle: title, action: pick, keyEquivalent: "")
+            item.target = target
+            item.representedObject = folder
+            item.state = same(folder, current) ? .on : .off
+            item.toolTip = folder.path.replacingOccurrences(of: home, with: "~", options: .anchored)
+            let exists = FileManager.default.fileExists(atPath: folder.path)
+            item.isEnabled = exists || same(folder, current)
+            let icon = (exists ? NSWorkspace.shared.icon(forFile: folder.path) : NSImage(named: NSImage.folderName)?.copy() as? NSImage)
+                ?? NSImage()
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+        }
+        menu.addItem(.separator())
+        let choose = menu.addItem(withTitle: "Choose Folder \u{2026}", action: choose, keyEquivalent: "")
+        choose.target = target
+        let clear = menu.addItem(withTitle: "Clear List", action: clear, keyEquivalent: "")
+        clear.target = target
+        clear.isEnabled = list.count > 1
+    }
+
+    /// The last grabs. Each item carries its Grab's files as representedObject.
+    static func fillRecent(_ menu: NSMenu, grabs: [Grab], target: AnyObject, reveal: Selector,
+                           showAll: Selector) {
+        menu.removeAllItems()
+        if grabs.isEmpty {
+            let none = menu.addItem(withTitle: "Nothing grabbed yet", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+        }
+        let size = NSSize(width: 18, height: 18)
+        for grab in grabs {
+            let files = grab.existing
+            let item = menu.addItem(withTitle: grab.title, action: reveal, keyEquivalent: "")
+            item.target = target
+            item.representedObject = files
+            item.toolTip = ([grab.credit] + files.map(\.lastPathComponent)).joined(separator: "\n")
+            guard let first = files.first else { continue }
+            if let image = Thumbnails.shared.cached(first, size: size) {
+                item.image = image
+            } else {
+                item.image = NSWorkspace.shared.icon(forFile: first.path)
+                item.image?.size = size
+                Thumbnails.shared.load(first, size: size, scale: 2) { [weak item] image in
+                    image.size = size
+                    item?.image = image
+                }
+            }
+        }
+        menu.addItem(.separator())
+        let all = menu.addItem(withTitle: "Show All History \u{2026}", action: showAll, keyEquivalent: "")
+        all.target = target
+    }
+
+    private static func same(_ a: URL, _ b: URL) -> Bool {
+        a.standardizedFileURL.path == b.standardizedFileURL.path
+    }
+}

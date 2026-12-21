@@ -15,11 +15,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Runs the tool check. Calls back with the results.
     var runDoctor: (@escaping ([[String: Any]]) -> Void) -> Void = { $0([]) }
 
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
     private let shortcutButton = NSButton()
     private let shortcutNote = NSTextField(labelWithString: "")
     private let folderLabel = NSTextField(labelWithString: "")
     private let qualityPopup = NSPopUpButton()
+    private let namingPopup = NSPopUpButton()
+    private let namingExample = NSTextField(wrappingLabelWithString: "")
+    /// Values for namingPopup, in order. save.py knows these names.
+    private let namings: [(title: String, value: String)] = [
+        ("Date, site and post", "date"),
+        ("Date, account, site and post", "date-account"),
+        ("Account, date, site and post", "account-date"),
+    ]
     private let notifyCheck = NSButton(checkboxWithTitle: "Show a notification when a download finishes or fails", target: nil, action: nil)
     private let loginCheck = NSButton(checkboxWithTitle: "Start Grabbit when I log in", target: nil, action: nil)
     private let cookiesPopup = NSPopUpButton()
@@ -55,7 +63,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // MARK: Layout
 
-    private func build() {
+    func build() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 10),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Grabbit Settings"
@@ -73,6 +81,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         folderLabel.lineBreakMode = .byTruncatingMiddle
         folderLabel.widthAnchor.constraint(equalToConstant: 270).isActive = true
         let choose = NSButton(title: "Choose …", target: self, action: #selector(chooseFolder))
+
+        namingPopup.addItems(withTitles: namings.map(\.title))
+        namingPopup.target = self
+        namingPopup.action = #selector(namingChanged)
+        namingExample.textColor = .secondaryLabelColor
+        namingExample.font = .systemFont(ofSize: 11)
 
         qualityPopup.addItems(withTitles: ["Compatible: H.264, up to 1080p", "Best available"])
         qualityPopup.target = self
@@ -113,6 +127,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             row("Shortcut", NSStackView(views: [shortcutButton, reset])),
             indented(shortcutNote),
             row("Save to", NSStackView(views: [folderLabel, choose])),
+            row("File names", namingPopup),
+            indented(namingExample),
             row("Video quality", qualityPopup),
             indented(quality),
             row("Browser", NSStackView(views: [browsersLabel, setupBrowser])),
@@ -171,7 +187,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // MARK: State
 
-    private func refresh() {
+    /// Shows the current settings. askBrowsers checks which browsers have the extension connected.
+    func refresh(askBrowsers: Bool = true) {
         let config = Config.shared
         stopRecording()
         shortcutButton.title = config.shortcut.display
@@ -179,12 +196,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         folderLabel.stringValue = config.saveFolder.path.replacingOccurrences(
             of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
         qualityPopup.selectItem(at: config.quality == "best" ? 1 : 0)
+        namingPopup.selectItem(at: namings.firstIndex { $0.value == config.naming } ?? 0)
+        showNamingExample()
         notifyCheck.state = config.notifications ? .on : .off
         cookiesPopup.selectItem(at: cookieChoices.firstIndex { $0.value == config.cookiesFrom } ?? 0)
         browsersLabel.stringValue = "Checking …"
-        BrowserBridge.connectedBrowsers { [weak self] names in
-            self?.browsersLabel.stringValue = names.isEmpty
-                ? "Extension not connected" : "Connected in " + names.joined(separator: ", ")
+        if askBrowsers {
+            BrowserBridge.connectedBrowsers { [weak self] names in
+                self?.browsersLabel.stringValue = names.isEmpty
+                    ? "Extension not connected" : "Connected in " + names.joined(separator: ", ")
+            }
         }
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
@@ -259,6 +280,32 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             self?.refresh()
             self?.onChange()
         }
+    }
+
+    @objc private func namingChanged() {
+        Config.shared.naming = namings[max(0, namingPopup.indexOfSelectedItem)].value
+        Config.shared.save()
+        showNamingExample()
+    }
+
+    /// "2026-12-21_@natgeo_Instagram_C0ffee_01.jpg, or without @natgeo when the site doesn't say"
+    private func showNamingExample() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        let date = formatter.string(from: Date())
+        switch Config.shared.naming {
+        case "date-account":
+            namingExample.stringValue = "\(date)_@natgeo_Instagram_C0ffee_01.jpg. Without the account when the site doesn't name it."
+        case "account-date":
+            namingExample.stringValue = "@natgeo_\(date)_Instagram_C0ffee_01.jpg. Without the account when the site doesn't name it."
+        default:
+            namingExample.stringValue = "\(date)_Instagram_C0ffee_01.jpg"
+        }
+    }
+
+    /// Shows changes made elsewhere, like a folder picked in the menu bar.
+    func reload() {
+        if window?.isVisible == true { refresh() }
     }
 
     @objc private func qualityChanged() {

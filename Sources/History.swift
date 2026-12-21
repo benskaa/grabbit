@@ -1,0 +1,167 @@
+import AppKit
+import QuickLookThumbnailing
+
+/// One successful grab: the files it saved and where they came from.
+struct Grab: Codable, Equatable {
+    var id: String
+    var date: Date
+    var files: [String]
+    /// The post or page the files came from.
+    var page: String?
+    /// "Instagram", or the host on sites Grabbit has no file for.
+    var site: String?
+    /// Who posted it, when the downloader could tell.
+    var account: String?
+
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv"]
+
+    var urls: [URL] { files.map { URL(fileURLWithPath: $0) } }
+    var existing: [URL] { urls.filter { FileManager.default.fileExists(atPath: $0.path) } }
+    var isVideo: Bool { urls.first.map { Grab.videoExtensions.contains($0.pathExtension.lowercased()) } ?? false }
+    var pageURL: URL? { page.flatMap { URL(string: $0) }.flatMap { ["http", "https"].contains($0.scheme ?? "") ? $0 : nil } }
+
+    /// "Instagram", or the page's host, or nothing.
+    var siteName: String? {
+        if let site, !site.isEmpty { return site }
+        return pageURL?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+    }
+
+    /// The account as people write it: @natgeo, u/spez, or a display name as it is.
+    var handle: String? {
+        guard let name = account?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+        if name.hasPrefix("@") || name.hasPrefix("u/") || name.contains(" ") { return name }
+        return (siteName == "Reddit" ? "u/" : "@") + name
+    }
+
+    /// "Instagram · @natgeo"
+    var title: String {
+        [siteName, handle].compactMap { $0 }.joined(separator: " · ").nonEmpty
+            ?? urls.first?.lastPathComponent ?? "Grab"
+    }
+
+    /// A credit line for a caption: "Photo: @natgeo / Instagram".
+    var credit: String {
+        let videos = urls.filter { Grab.videoExtensions.contains($0.pathExtension.lowercased()) }.count
+        let kind = videos == 0 ? (files.count > 1 ? "Photos" : "Photo")
+            : videos == files.count ? (files.count > 1 ? "Videos" : "Video") : "Photos and video"
+        // "X (Twitter)" is credited as X.
+        let site = siteName?.replacingOccurrences(of: #"\s*\(.*\)$"#, with: "", options: .regularExpression)
+        let source = [handle, site].compactMap { $0 }.joined(separator: " / ")
+        return source.isEmpty ? kind : "\(kind): \(source)"
+    }
+
+    /// What the search field looks through.
+    var searchText: String {
+        ([siteName, account, handle, page] + urls.map(\.lastPathComponent)).compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+/// The grabs, newest first, in ~/Library/Application Support/Grabbit/history.json.
+final class History {
+    static let shared = History(file: Config.supportFolder.appendingPathComponent("history.json"))
+    static let didChange = Notification.Name("GrabbitHistoryDidChange")
+    static let limit = 500
+
+    let file: URL
+    private(set) var grabs: [Grab] = []
+
+    init(file: URL, grabs: [Grab]? = nil) {
+        self.file = file
+        if let grabs {
+            self.grabs = grabs
+        } else if let data = try? Data(contentsOf: file) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            self.grabs = (try? decoder.decode([Grab].self, from: data)) ?? []
+        }
+    }
+
+    /// Adds a grab at the top. The same files again move their entry to the top instead.
+    func record(files: [String], page: String?, site: String?, account: String?, date: Date = Date()) {
+        guard !files.isEmpty else { return }
+        var grab = Grab(id: UUID().uuidString, date: date, files: files, page: page, site: site, account: account)
+        if let index = grabs.firstIndex(where: { Set($0.files) == Set(files) }) {
+            let old = grabs.remove(at: index)
+            grab.id = old.id
+            grab.page = page ?? old.page
+            grab.site = site ?? old.site
+            grab.account = account ?? old.account
+        }
+        grabs.insert(grab, at: 0)
+        if grabs.count > History.limit { grabs.removeLast(grabs.count - History.limit) }
+        changed()
+    }
+
+    func remove(ids: Set<String>) {
+        let before = grabs.count
+        grabs.removeAll { ids.contains($0.id) }
+        if grabs.count != before { changed() }
+    }
+
+    /// Drops grabs whose files are all gone, moved or deleted in Finder. Grabs on a drive that
+    /// isn't connected stay until it is.
+    func prune() {
+        let before = grabs.count
+        grabs.removeAll { $0.existing.isEmpty && !$0.urls.contains(where: History.onMissingDrive) }
+        if grabs.count != before { changed() }
+    }
+
+    /// True for a file on an external drive or network share that isn't mounted now.
+    static func onMissingDrive(_ url: URL) -> Bool {
+        let parts = url.standardizedFileURL.pathComponents
+        guard parts.count > 2, parts[1] == "Volumes" else { return false }
+        return !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
+    }
+
+    func recent(_ count: Int) -> [Grab] {
+        Array(grabs.lazy.filter { !$0.existing.isEmpty }.prefix(count))
+    }
+
+    private func changed() {
+        save()
+        NotificationCenter.default.post(name: History.didChange, object: self)
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(grabs) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+}
+
+/// Quick Look thumbnails of saved files, pictures and videos alike, made once and kept in memory.
+final class Thumbnails {
+    static let shared = Thumbnails()
+    private let cache = NSCache<NSString, NSImage>()
+
+    init() { cache.countLimit = 600 }
+
+    func cached(_ url: URL, size: CGSize) -> NSImage? {
+        cache.object(forKey: key(url, size))
+    }
+
+    /// Calls back on the main queue. Falls back to the file's Finder icon.
+    func load(_ url: URL, size: CGSize, scale: CGFloat, done: @escaping (NSImage) -> Void) {
+        let key = key(url, size)
+        if let image = cache.object(forKey: key) { done(image); return }
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: size, scale: scale, representationTypes: .thumbnail)
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [cache] representation, _ in
+            DispatchQueue.main.async {
+                let image = representation?.nsImage ?? NSWorkspace.shared.icon(forFile: url.path)
+                if representation != nil { cache.setObject(image, forKey: key) }
+                done(image)
+            }
+        }
+    }
+
+    private func key(_ url: URL, _ size: CGSize) -> NSString {
+        "\(Int(size.width))x\(Int(size.height)):\(url.path)" as NSString
+    }
+}
