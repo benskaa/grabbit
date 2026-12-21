@@ -373,12 +373,12 @@ def doctor():
 
     add("Python", sys.version.split()[0] if sys.executable else None, "xcode-select --install")
     ytdlp = tool("yt-dlp")
-    add("yt-dlp", version_of([ytdlp]) if ytdlp else None, "brew install yt-dlp")
+    add("yt-dlp", version_of([ytdlp]) if ytdlp else None, "brew install yt-dlp    (downloads video from YouTube, Vimeo and Reddit.)")
     gallery = gallery_command()
-    add("gallery-dl", version_of(gallery) if gallery else None, "brew install gallery-dl")
+    add("gallery-dl", version_of(gallery) if gallery else None, "brew install gallery-dl    (downloads images from Instagram, X, Pinterest and Behance.)")
     ffmpeg = tool("ffmpeg")
     add("ffmpeg", (version_of([ffmpeg], "-version") or "").split(" Copyright")[0] if ffmpeg else None,
-        "brew install ffmpeg")
+        "brew install ffmpeg    (joins video and audio. Needed for YouTube, Vimeo and Reddit videos.)")
     aside = Path.home() / ".local/bin/aside"
     add("Aside command-line tool", "Found" if aside.exists() else None,
         "Install Aside from its website. Needed for the hotkey. Saving copied links works without it.")
