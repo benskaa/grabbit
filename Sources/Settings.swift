@@ -88,7 +88,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         namingExample.textColor = .secondaryLabelColor
         namingExample.font = .systemFont(ofSize: 11)
 
-        qualityPopup.addItems(withTitles: ["Compatible: H.264, up to 1080p", "Best available"])
+        qualityPopup.addItems(withTitles: ["Compatible (up to 1080p)", "Best available"])
         qualityPopup.target = self
         qualityPopup.action = #selector(qualityChanged)
 
@@ -101,18 +101,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         cookiesPopup.target = self
         cookiesPopup.action = #selector(cookiesChanged)
         let cookies = NSTextField(wrappingLabelWithString:
-            "Instagram shows most pictures only to people who are logged in. Pick the browser you're " +
-            "logged in with, and Grabbit borrows that login when it downloads. Off still saves public " +
-            "videos. The first time, macOS asks to let Grabbit read the browser's login: click Always Allow. " +
-            "Nothing leaves your Mac.")
+            "Leave this off for public posts. If a site asks you to sign in, choose the browser where you’re signed in. " +
+            "Grabbit will use its cookies for downloads. Your Mac may ask for Keychain access.")
         cookies.textColor = .secondaryLabelColor
         cookies.font = .systemFont(ofSize: 11)
         browsersLabel.textColor = .secondaryLabelColor
         let setupBrowser = NSButton(title: "Set up …", target: self, action: #selector(setupBrowser))
 
         let quality = NSTextField(wrappingLabelWithString:
-            "Applies to YouTube. Compatible files open in Premiere and QuickTime without conversion. " +
-            "Best available can be VP9 or AV1 and in 4K.")
+            "For YouTube, choose Compatible for QuickTime and Premiere. Best available may need another player.")
         quality.textColor = .secondaryLabelColor
         quality.font = .systemFont(ofSize: 11)
 
@@ -132,7 +129,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             row("Video quality", qualityPopup),
             indented(quality),
             row("Browser", NSStackView(views: [browsersLabel, setupBrowser])),
-            row("Logged in with", cookiesPopup),
+            row("Use login", cookiesPopup),
             indented(cookies),
             row("", notifyCheck),
             row("", loginCheck),
@@ -204,7 +201,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         if askBrowsers {
             BrowserBridge.connectedBrowsers { [weak self] names in
                 self?.browsersLabel.stringValue = names.isEmpty
-                    ? "Extension not connected" : "Connected in " + names.joined(separator: ", ")
+                    ? "No extension connected" : "Connected in " + names.joined(separator: ", ")
             }
         }
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -331,11 +328,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             else { try SMAppService.mainApp.unregister() }
         } catch {
             loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
-            let alert = NSAlert()
-            alert.messageText = "Couldn't change the login setting"
-            alert.informativeText = "Move Grabbit to your Applications folder, then try again.\n\(error.localizedDescription)"
-            alert.runModal()
+            Self.showLoginHelp()
         }
+    }
+
+    static func showLoginHelp() {
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t change Start at login"
+        alert.informativeText = "Open Grabbit from Applications, then check System Settings → General → Login Items."
+        alert.runModal()
     }
 
     @objc private func updateTools() {
@@ -354,22 +355,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         runDoctor { [weak self] checks in
             guard let self else { return }
             self.toolsStack.views.forEach { $0.removeFromSuperview() }
-            for check in checks {
-                let ok = check["ok"] as? Bool ?? false
-                let name = check["name"] as? String ?? ""
-                let detail = check["detail"] as? String ?? ""
-                let line = NSTextField(labelWithString: "\(ok ? "✓" : "✗")  \(name): \(detail)")
-                line.textColor = ok ? .labelColor : .systemRed
-                self.toolsStack.addArrangedSubview(line)
-                if !ok, let fix = check["fix"] as? String {
-                    let hint = NSTextField(wrappingLabelWithString: "    " + fix)
-                    hint.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-                    hint.isSelectable = true
-                    hint.textColor = .secondaryLabelColor
-                    hint.preferredMaxLayoutWidth = 470
-                    self.toolsStack.addArrangedSubview(hint)
-                }
-            }
+            let ready = !checks.isEmpty && checks.allSatisfy { $0["ok"] as? Bool == true }
+            let status = NSTextField(wrappingLabelWithString: ready ? "Ready to save pictures and videos." : Runtime.reinstall)
+            status.textColor = ready ? .secondaryLabelColor : .systemRed
+            status.preferredMaxLayoutWidth = 470
+            self.toolsStack.addArrangedSubview(status)
             self.window?.layoutIfNeeded()
             if let window = self.window, let content = window.contentView {
                 window.setContentSize(content.fittingSize)

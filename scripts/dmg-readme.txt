@@ -1,15 +1,17 @@
-Grabbit: point at a picture or video in your browser and press Control-Option-S.
+Install Grabbit
 
-INSTALL
-1. Drag Grabbit to Applications.
-2. Open Grabbit from Applications. macOS says it can't check the app, because it isn't
-   signed by Apple. Click Done (not Move to Trash).
-3. Open System Settings > Privacy & Security, scroll down and click "Open Anyway"
-   next to Grabbit. Confirm with your password or Touch ID.
-4. Grabbit opens with a short welcome. Pick a folder and connect your browser.
+1. Drag Grabbit onto Applications in this window.
+2. Open Applications in Finder and double-click Grabbit.
+3. If your Mac says it can’t verify Grabbit, click Done. If you trust the
+   download, open System Settings > Privacy & Security. Find Grabbit,
+   click Open Anyway and confirm.
+4. Choose where to save your files. You can skip browser setup for now.
 
-If macOS still refuses, run this once in Terminal, then open Grabbit again:
-   xattr -dr com.apple.quarantine /Applications/Grabbit.app
+Your first grab
 
-Grabbit lives in the menu bar (the rabbit). Settings, your save folder and the browser
-setup are all in its menu.
+Copy a picture or a public video link. Click the rabbit in the menu bar
+at the top of your screen and choose Save from Clipboard. If your Mac
+asks for access to the folder you chose, click Allow.
+
+Click the rabbit and choose Recent to find your file. To set up the
+browser shortcut later, choose Settings > Browser > Set up.

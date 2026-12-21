@@ -4,7 +4,8 @@ import Foundation
 /// (Contents/Resources/python/arm64 and …/x86_64), so nothing else needs installing. A build from
 /// source without it uses the Python from Apple's command-line tools.
 enum Runtime {
-    static let systemPython = "/usr/bin/python3"
+    static let bundled = Bundle.main.object(forInfoDictionaryKey: "GrabbitBundledTools") as? Bool == true
+    static let reinstall = "Part of Grabbit is missing or damaged. Download Grabbit again and replace the app."
 
     static var bundledPython: String? {
         #if arch(arm64)
@@ -17,8 +18,6 @@ enum Runtime {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
-    static var python: String { bundledPython ?? systemPython }
-
-    /// True if some Python can run save.py.
-    static var hasPython: Bool { bundledPython != nil || FileManager.default.isExecutableFile(atPath: systemPython) }
+    // On a clean Mac /usr/bin/python3 is a stub that asks to install developer tools.
+    static var python: String? { bundled ? bundledPython : "/usr/bin/python3" }
 }

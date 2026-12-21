@@ -36,12 +36,17 @@ HERE = Path(__file__).resolve().parent
 # GRABBIT_SUPPORT and GRABBIT_FOLDER replace the settings folder and the save folder, for tests
 # that must not touch the real ones (scripts/live-check.py).
 SUPPORT = Path(os.environ.get("GRABBIT_SUPPORT") or Path.home() / "Library/Application Support/Grabbit")
-# Updated copies first, then the tools inside the app, then the user's own (Homebrew and friends).
-# ffmpeg and ffprobe are called by name, here and by yt-dlp, so the order matters.
-os.environ["PATH"] = ":".join([str(SUPPORT / "bin"), str(HERE / "bin"), str(Path.home() / ".local/bin"),
-                               "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
+BUNDLED = (HERE / "python").is_dir()
+REINSTALL = "Part of Grabbit is missing or damaged. Download Grabbit again and replace the app."
+# The DMG must work the same on a developer's Mac. Only source builds use external tools.
+paths = [str(HERE / "bin")]
+if not BUNDLED:
+    paths = [str(SUPPORT / "bin"), *paths, str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+os.environ["PATH"] = ":".join([*paths, "/usr/bin", "/bin"])
 MEDIA = {".jpg", ".jpeg", ".webp", ".png", ".gif", ".avif", ".mp4", ".webm", ".mov", ".mkv", ".m4v"}
 IDLE_SECONDS = 15
+# YouTube has to fetch the player and run its scripts before writing the first byte.
+YOUTUBE_START_SECONDS = 45
 HOST_PREFIX = re.compile(r"^(?:www|mobile|old|new|m)\.")
 
 
@@ -316,6 +321,9 @@ def name_by_type(folder):
 # ---------------------------------------------------------------- tools
 
 def tool(name):
+    if BUNDLED:
+        path = HERE / "bin" / name
+        return str(path) if path.is_file() and os.access(path, os.X_OK) else None
     for folder in (SUPPORT / "bin", HERE / "bin"):
         p = folder / name
         if p.is_file() and os.access(p, os.X_OK):
@@ -328,9 +336,11 @@ def package_command(package, program):
     the app, then whatever is installed on the Mac (Homebrew and friends)."""
     for folder in (SUPPORT / "vendor", HERE / "vendor"):
         if (folder / package).is_dir():
-            return [sys.executable, "-I", "-c",
+            return [sys.executable, "-IB", "-c",
                     f"import sys; sys.path.insert(0, sys.argv.pop(1)); from {package} import main; main()",
                     str(folder)]
+    if BUNDLED:
+        return None
     found = tool(program)
     return [found] if found else None
 
@@ -340,7 +350,18 @@ def gallery_command():
 
 
 def ytdlp_command():
-    return package_command("yt_dlp", "yt-dlp")
+    cmd = package_command("yt_dlp", "yt-dlp")
+    if cmd and BUNDLED:
+        # yt-dlp enables only Deno by default. Select our signed runtime explicitly,
+        # including when using an updated copy of yt-dlp in Application Support.
+        cmd += ["--no-js-runtimes", "--js-runtimes", "quickjs:" + str(HERE / "bin/qjs")]
+    return cmd
+
+
+def youtube_ready():
+    vendor = SUPPORT / "vendor" if (SUPPORT / "vendor/yt_dlp").is_dir() else HERE / "vendor"
+    solver = vendor / "yt_dlp_ejs/yt/solver"
+    return tool("qjs") and all((solver / name).is_file() for name in ("core.min.js", "lib.min.js"))
 
 
 # ---------------------------------------------------------------- results
@@ -504,12 +525,12 @@ def already_saved(folder, key):
 FAILURES = [
     ("drm", r"DRM", "This video is DRM protected, so it can't be downloaded."),
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
-     "ffmpeg is missing. Install it with: brew install ffmpeg"),
+     REINSTALL),
     ("check", r"asked for a browser check",
-     "The site wants a browser check. Open it in your browser, pick that browser under Logged in with in Grabbit's settings, and try again."),
+     "The site wants a browser check. Open it in your browser, choose that browser under Use login in Settings, and try again."),
     ("nomedia", r"Found no pictures or videos", "This post has no pictures or videos to save."),
     ("cookies", r"cookies database|failed to decrypt|keyring|could not copy .*cookie",
-     "Grabbit couldn't read your login from the browser. Try again and click Always Allow, or pick another browser in Settings."),
+     "Grabbit couldn't read your login from the browser. Choose another browser in Settings or turn off Use login."),
     ("login", r"\b401\b|unauthorized|\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
      "This post needs a login. In Grabbit's settings, pick the browser you're logged in with."),
     ("private", r"private|members only|only available to|not available in your",
@@ -527,13 +548,12 @@ FAILURES = [
 
 
 def explain(errors, missing_tools):
+    if missing_tools or any("No module named" in err for err in errors):
+        return "tool", REINSTALL
     text = "\n".join(errors)
     for reason, pattern, message in FAILURES:
         if re.search(pattern, text, re.I):
             return reason, message
-    if missing_tools:
-        name = missing_tools[0]
-        return "tool", f"{name} is missing. Open Settings to see how to install it."
     return "failed", "Could not download this post."
 
 
@@ -1049,7 +1069,10 @@ def download(post):
     errors = []
     with tempfile.TemporaryDirectory(dir=ROOT, prefix=".grabbit-") as tmp:
         commands, missing = build_commands(post, tmp, config)
-        deadline = time.monotonic() + IDLE_SECONDS
+        youtube = post["site"].get("key") == "YT"
+        if BUNDLED and youtube and (not youtube_ready() or not tool("ffmpeg")):
+            return result(False, REINSTALL, reason="tool", **about)
+        deadline = time.monotonic() + (YOUTUBE_START_SECONDS if youtube else IDLE_SECONDS)
         for cmd, sub in commands:
             try:
                 code, deadline, err = run_download(with_extras(cmd, sub), tmp, deadline)
@@ -1060,7 +1083,7 @@ def download(post):
                     continue
             except subprocess.TimeoutExpired as e:
                 errors.append((e.stderr or b"").decode(errors="replace"))
-                return result(False, f"No progress for {IDLE_SECONDS} seconds. Check your connection.",
+                return result(False, "The download stalled. Check your connection and try again.",
                               reason="timeout", **about)
             except OSError:
                 continue
@@ -1129,8 +1152,8 @@ def save_link(url):
     try:
         return download(post)
     except FileNotFoundError as e:
-        if "ff" in str(e):
-            return result(False, "ffmpeg is missing. Install it with: brew install ffmpeg", reason="ffmpeg")
+        if e.filename and Path(e.filename).name in ("ffmpeg", "ffprobe"):
+            return result(False, REINSTALL, reason="ffmpeg")
         return result(False, "Could not download this post.", reason="failed")
     except (OSError, subprocess.SubprocessError):
         return result(False, "Could not download this post.", reason="failed")
@@ -1159,6 +1182,8 @@ def save_image(data):
 
 def version_of(cmd, flag="--version"):
     try:
+        if not cmd:
+            return None
         out = subprocess.run(cmd + [flag], capture_output=True, text=True, timeout=20)
         return out.stdout.strip().splitlines()[0] if out.returncode == 0 and out.stdout.strip() else None
     except (OSError, subprocess.SubprocessError):
@@ -1168,20 +1193,17 @@ def version_of(cmd, flag="--version"):
 def doctor():
     checks = []
 
-    def add(name, version, fix):
-        checks.append({"name": name, "ok": bool(version), "detail": version or "Not found", "fix": fix})
+    def add(name, version):
+        checks.append({"name": name, "ok": bool(version), "detail": version or "Unavailable",
+                       "fix": "" if version else REINSTALL})
 
-    add("Python", sys.version.split()[0] if sys.executable else None, "xcode-select --install")
-    ytdlp = ytdlp_command()
-    add("yt-dlp", version_of(ytdlp) if ytdlp else None, "brew install yt-dlp    (downloads video from YouTube, Vimeo, Reddit and other sites.)")
-    gallery = gallery_command()
-    add("gallery-dl", version_of(gallery) if gallery else None, "brew install gallery-dl    (downloads images from Instagram, X, Pinterest and Behance.)")
+    add("Python", sys.version.split()[0])
+    add("yt-dlp", version_of(ytdlp_command()))
+    add("gallery-dl", version_of(gallery_command()))
     ffmpeg = tool("ffmpeg")
-    add("ffmpeg", (version_of([ffmpeg], "-version") or "").split(" Copyright")[0] if ffmpeg else None,
-        "brew install ffmpeg    (joins video and audio. Needed for YouTube, Vimeo and Reddit videos.)")
-    aside = Path.home() / ".local/bin/aside"
-    add("Aside command-line tool", "Found" if aside.exists() else None,
-        "Install Aside from its website. Needed for the hotkey. Saving copied links works without it.")
+    add("ffmpeg", (version_of([ffmpeg], "-version") or "").split(" Copyright")[0] if ffmpeg else None)
+    if BUNDLED:
+        add("QuickJS-ng", version_of([tool("qjs")]) if youtube_ready() else None)
     return {"checks": checks}
 
 
@@ -1197,8 +1219,10 @@ def tool_lock(mode):
 def update():
     """Updates the yt-dlp and gallery-dl that Grabbit carries, into Application Support.
     Installs into a new folder first, so a failed update leaves the working copy alone."""
-    if not ((HERE / "vendor").is_dir() or (SUPPORT / "vendor").is_dir()):
-        return result(True, "Your tools come from Homebrew. Update them with: brew upgrade yt-dlp gallery-dl")
+    if not BUNDLED and not (SUPPORT / "vendor").is_dir():
+        return result(False, "This build uses separate downloads. Get the full Grabbit app to update them.")
+    if not (ytdlp_command() and gallery_command()) or (BUNDLED and not (tool("ffmpeg") and youtube_ready())):
+        return result(False, REINSTALL, reason="tool")
     before = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
     SUPPORT.mkdir(parents=True, exist_ok=True)
     fresh = SUPPORT / "vendor.new"
@@ -1221,8 +1245,7 @@ def update():
     shutil.rmtree(old, ignore_errors=True)
     (SUPPORT / "last-update").write_text(str(int(time.time())))
     after = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
-    changed = [f"{name} {after[name]}" for name in after if after[name] and after[name] != before.get(name)]
-    return result(True, ("Updated " + ", ".join(changed) + ".") if changed else "The download tools are up to date.")
+    return result(True, "Downloads updated." if after != before else "Downloads are up to date.")
 
 
 # ---------------------------------------------------------------- entry point
@@ -1273,5 +1296,5 @@ if __name__ == "__main__":
     except Stopped:
         out = result(False, "This took too long, so Grabbit stopped it.", reason="stopped")
     except OSError as e:
-        out = result(False, "Could not save. Check that Grabbit may use the save folder.", reason="folder")
+        out = result(False, "Grabbit couldn't save here. Choose another folder under Save To in the menu bar.", reason="folder")
     print(json.dumps(out))

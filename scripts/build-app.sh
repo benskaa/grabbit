@@ -66,26 +66,26 @@ fi
 [[ -f assets/menubar.png ]] && cp assets/menubar.png "$RES/MenuBarIcon.png"
 [[ -f assets/menubar@2x.png ]] && cp assets/menubar@2x.png "$RES/MenuBarIcon@2x.png"
 
-/usr/bin/python3 -I - "$APP" "$VERSION" <<'PY'
+/usr/bin/python3 -I - "$APP" "$VERSION" "$TOOLS" <<'PY'
 import plistlib, sys
 from pathlib import Path
-app, version = sys.argv[1:]
+app, version, tools = sys.argv[1:]
 info = dict(
     CFBundleIdentifier="no.wiltrus.grabbit", CFBundleName="Grabbit", CFBundleDisplayName="Grabbit",
     CFBundleExecutable="Grabbit", CFBundlePackageType="APPL", CFBundleIconFile="AppIcon",
     CFBundleShortVersionString=version, CFBundleVersion=version, LSMinimumSystemVersion="13.0",
-    LSUIElement=True, LSApplicationCategoryType="public.app-category.productivity",
+    GrabbitBundledTools=tools == "1", LSUIElement=True, LSApplicationCategoryType="public.app-category.productivity",
     NSHumanReadableCopyright="© 2026 Marcus Wilter. MIT License.",
-    NSAppleEventsUsageDescription="Grabbit reads the address of the page in front when you press its shortcut.",
-    NSDocumentsFolderUsageDescription="Saves your captures to the folder you chose.",
-    NSDesktopFolderUsageDescription="Saves your captures to the folder you chose.",
-    NSDownloadsFolderUsageDescription="Saves your captures to the folder you chose.",
+    NSAppleEventsUsageDescription="Grabbit needs the address of your current tab to save a post when you press the shortcut.",
+    NSDocumentsFolderUsageDescription="Allow Grabbit to save pictures and videos in the folder you chose.",
+    NSDesktopFolderUsageDescription="Allow Grabbit to save pictures and videos in the folder you chose.",
+    NSDownloadsFolderUsageDescription="Allow Grabbit to save pictures and videos in the folder you chose.",
 )
 Path(app, "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 PY
 
 if (( TOOLS )); then
-    echo "▸ Tools (Python, yt-dlp, gallery-dl, ffmpeg)"
+    echo "▸ Tools (Python, yt-dlp, gallery-dl, ffmpeg, QuickJS-ng)"
     /usr/bin/python3 -I scripts/fetch-tools.py "$RES" $ARCHES
 fi
 

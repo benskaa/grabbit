@@ -6,6 +6,7 @@ Usage: python3 -I scripts/fetch-tools.py <Grabbit.app/Contents/Resources> <arch>
 Downloads are cached in build/cache and checked against the SHA-256 in tools.json. Layout:
   python/<arch>/      Python for save.py, one per processor type
   bin/yt-dlp          a small launcher that runs vendor/yt_dlp with the Python above
+  bin/qjs             QuickJS-ng for YouTube, built for the same macOS versions as Grabbit
   bin/ffmpeg          universal when two arches are given (no ffprobe, see ffmpeg())
   vendor/             yt-dlp, gallery-dl and their dependencies, pure Python, works on both arches
 """
@@ -45,6 +46,19 @@ def fetch(url, sha256):
     return path
 
 
+def unpack(archive, tmp):
+    with tarfile.open(archive) as tar:
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(tmp, filter="data")
+        else:
+            # Older Python (Apple's is 3.9): check the paths ourselves.
+            for member in tar.getmembers():
+                where = (Path(tmp) / member.name).resolve()
+                if not str(where).startswith(str(Path(tmp).resolve()) + "/") or member.isdev():
+                    sys.exit(f"Unsafe path in {archive.name}: {member.name}")
+            tar.extractall(tmp)
+
+
 def python(resources, arch):
     entry = TOOLS["python"][arch]
     archive = fetch(entry["url"], entry["sha256"])
@@ -53,16 +67,7 @@ def python(resources, arch):
     target.parent.mkdir(parents=True, exist_ok=True)
     # Unpack next to the target, so the move below is a rename that keeps Python's symlinks.
     with tempfile.TemporaryDirectory(dir=resources) as tmp:
-        with tarfile.open(archive) as tar:
-            if hasattr(tarfile, "data_filter"):
-                tar.extractall(tmp, filter="data")
-            else:
-                # Older Python (Apple's is 3.9): check the paths ourselves.
-                for member in tar.getmembers():
-                    where = (Path(tmp) / member.name).resolve()
-                    if not str(where).startswith(str(Path(tmp).resolve()) + "/") or member.isdev():
-                        sys.exit(f"Unsafe path in {archive.name}: {member.name}")
-                tar.extractall(tmp)
+        unpack(archive, tmp)
         shutil.move(str(Path(tmp) / "python"), target)
     # Not needed at run time, and they make the app bigger.
     for junk in ("share", "include", "lib/python3.12/test", "lib/python3.12/idlelib",
@@ -109,14 +114,31 @@ def ffmpeg(resources, arches):
         target.chmod(0o755)
 
 
+def quickjs(resources, arches):
+    # Upstream's prebuilt macOS binaries require macOS 26. Build both slices from the
+    # same pinned sources (including the generated CLI files) with Apple's compiler.
+    entry = TOOLS["quickjs-ng"]
+    target = (resources / "bin" / "qjs").resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        unpack(fetch(entry["url"], entry["sha256"]), tmp)
+        source = Path(tmp) / ("quickjs-" + entry["version"])
+        shutil.copyfile(source / "LICENSE", resources / "QuickJS-LICENSE.txt")
+        flags = [arg for arch in arches for arg in ("-arch", arch)]
+        subprocess.run(["/usr/bin/clang", *flags, "-mmacosx-version-min=13.0", "-O3", "-DNDEBUG",
+                        "-D_GNU_SOURCE", "-I.", "dtoa.c", "libregexp.c", "libunicode.c", "quickjs.c",
+                        "quickjs-libc.c", "gen/repl.c", "gen/standalone.c", "qjs.c", "-o", str(target)],
+                       cwd=source, check=True)
+        subprocess.run(["/usr/bin/strip", "-x", str(target)], check=True)
+
+
 # yt-dlp as a Python package starts in under a second. The standalone yt-dlp_macos unpacks itself
 # on every run, which takes 8–10 seconds and trips the 15-second no-progress limit in save.py.
 LAUNCHER = """#!/bin/sh
 # Runs the yt-dlp in ../vendor with Grabbit's own Python. Made by scripts/fetch-tools.py.
 here=$(cd "$(dirname "$0")/.." && pwd)
 python="$here/python/$(uname -m)/bin/python3"
-[ -x "$python" ] || python=/usr/bin/python3
-exec "$python" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from yt_dlp import main; main()' "$here/vendor" "$@"
+[ -x "$python" ] || exit 1
+exec "$python" -IB -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from yt_dlp import main; main()' "$here/vendor" --no-js-runtimes --js-runtimes "quickjs:$here/bin/qjs" "$@"
 """
 
 
@@ -156,6 +178,7 @@ def main():
             packages(resources, python(Path(tmp), host))
     ytdlp(resources)
     ffmpeg(resources, arches)
+    quickjs(resources, arches)
     print("Tools ready in", resources)
 
 
