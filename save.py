@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -321,8 +322,135 @@ def ytdlp_command():
 
 # ---------------------------------------------------------------- results
 
-def result(ok, message, files=(), reason=None):
-    return {"ok": ok, "message": message, "files": [str(f) for f in files], "reason": reason}
+def result(ok, message, files=(), reason=None, page=None, site=None, account=None):
+    """The one line of JSON the app reads. page is the post or page the files came from, site its
+    name ("Instagram", or the host on other sites), account who posted it when the downloader
+    said so. The app keeps them in its history."""
+    return {"ok": ok, "message": message, "files": [str(f) for f in files], "reason": reason,
+            "page": page, "site": site, "account": account}
+
+
+# ---------------------------------------------------------------- progress and accounts
+
+# Lines save.py writes on stderr while it works, for the app's menu bar. stdout stays one line of JSON.
+PROGRESS = "GRABBIT-PROGRESS"
+STAGE = "GRABBIT-STAGE"
+# Asks yt-dlp for its progress on its own lines, as a plain number ("42.1", or "NA" when unknown).
+PROGRESS_ARGS = ["--newline", "--progress-template", "download:" + PROGRESS + " %(progress._percent)s"]
+# Who posted it, as yt-dlp knows it. Written into the temporary folder before the download starts.
+ACCOUNT_FILE = "account.json"
+ACCOUNT_ARGS = ["--print-to-file", "video:%(.{uploader_id,channel,uploader,creator})j", ACCOUNT_FILE]
+
+
+def tell(kind, value=""):
+    """One progress line for the app. Never fails the download."""
+    try:
+        print(f"{kind} {value}".strip(), file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def progress_values(text):
+    """The percentages in downloader output, in order: "GRABBIT-PROGRESS 42.1" gives 42.1."""
+    return [min(100.0, float(m)) for m in re.findall(PROGRESS + r"[ \t]+(\d+(?:\.\d+)?)", text)]
+
+
+def with_extras(cmd, sub):
+    """The downloader command with progress and account reporting added. yt-dlp (sub "v") prints
+    its progress and the uploader. gallery-dl (sub "g") writes each file's metadata next to it."""
+    if sub == "v" and cmd:
+        return cmd[:-1] + PROGRESS_ARGS + ACCOUNT_ARGS + cmd[-1:]
+    if sub == "g" and cmd:
+        return cmd[:-1] + ["--write-metadata"] + cmd[-1:]
+    return cmd
+
+
+# Where downloaders keep the account, best first. A handle beats a display name.
+ACCOUNT_KEYS = ("uploader_id", "channel", "uploader", "creator", "username", "author", "user",
+                "pinner", "owner", "owners", "artist")
+
+
+def account_in(meta):
+    """The account in one downloader's metadata, or None. Skips numeric ids and YouTube channel ids,
+    which mean nothing to people."""
+    if not isinstance(meta, dict):
+        return None
+    for key in ACCOUNT_KEYS:
+        value = meta.get(key)
+        if isinstance(value, list):
+            value = value[0] if value else None
+        if isinstance(value, dict):
+            value = value.get("username") or value.get("name") or value.get("nick")
+        if not isinstance(value, str):
+            continue
+        value = " ".join(value.split())
+        if (not value or value.isdigit() or value in ("NA", "[deleted]")
+                or re.fullmatch(r"UC[\w-]{22}", value)):
+            continue
+        return value[:80]
+    return None
+
+
+def account_from(tmp):
+    """The account the downloaders found: yt-dlp's account.json, then gallery-dl's metadata files."""
+    for folder, _, names in os.walk(tmp):
+        for name in sorted(names, key=lambda n: n != ACCOUNT_FILE):
+            if not name.endswith(".json"):
+                continue
+            path = Path(folder, name)
+            try:
+                text = path.read_text(errors="replace") if path.stat().st_size < 5_000_000 else ""
+            except OSError:
+                continue
+            # yt-dlp adds one line per video. gallery-dl writes one document per file.
+            for doc in (text.splitlines() if name == ACCOUNT_FILE else [text]):
+                try:
+                    found = account_in(json.loads(doc))
+                except ValueError:
+                    continue
+                if found:
+                    return found
+    return None
+
+
+# ---------------------------------------------------------------- file names
+
+# How saved files are named. config.json "naming". The post's key is always followed by its number,
+# so already_saved() finds a post whichever way it was named.
+NAMINGS = {
+    "date": "{date}_{key}_{n}",                   # 2026-12-21_Instagram_C0ffee_01.jpg
+    "date-account": "{date}_@{account}_{key}_{n}",  # 2026-12-21_@natgeo_Instagram_C0ffee_01.jpg
+    "account-date": "@{account}_{date}_{key}_{n}",  # @natgeo_2026-12-21_Instagram_C0ffee_01.jpg
+}
+
+
+def account_tag(account):
+    """An account as a short, plain part of a file name: natgeo, Rick_Astley. None if nothing is left."""
+    if not account:
+        return None
+    text = str(account).strip()
+    text = re.sub(r"^(?:@|u/)", "", text)
+    for a, b in (("æ", "ae"), ("Æ", "AE"), ("ø", "o"), ("Ø", "O"), ("å", "a"), ("Å", "A"), ("ß", "ss")):
+        text = text.replace(a, b)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = re.sub(r"[^A-Za-z0-9.-]+", "_", text).strip("._-")
+    return text[:40].strip("._-") or None
+
+
+def file_stem(key, number, account=None, naming="date", date=None):
+    """The name of a saved file without its extension."""
+    tag = account_tag(account)
+    template = NAMINGS.get(naming, NAMINGS["date"]) if tag else NAMINGS["date"]
+    return template.format(date=date or day(), account=tag, key=key, n=f"{number:02}")
+
+
+def already_saved(folder, key):
+    """Files of this post already in the folder, under any naming."""
+    pattern = re.compile(r"(?:\d{4}-\d{2}-\d{2}_(?:@.+_)?|@.+_\d{4}-\d{2}-\d{2}_)"
+                         + re.escape(key) + r"_\d{2,}\.[A-Za-z0-9]+")
+    return sorted(p for p in folder.glob("*_" + key + "_*.*")
+                  if pattern.fullmatch(p.name) and p.is_file() and p.suffix.lower() in MEDIA
+                  and p.stat().st_size)
 
 
 # Why a download failed, from what the downloader printed. The first match wins.
@@ -380,16 +508,31 @@ def publish(path, dest, url=None):
 
 def run_download(cmd, tmp, deadline):
     """Runs one downloader. Returns (exit code, new deadline, error output).
-    The deadline moves forward whenever a file grows, so slow but steady downloads finish."""
+    The deadline moves forward whenever a file grows, so slow but steady downloads finish.
+    Progress the downloader prints on stdout is passed on to the app (see tell())."""
     if time.monotonic() >= deadline:
         raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS)
     sizes = {}
-    with tempfile.TemporaryFile() as errors, subprocess.Popen(
-            cmd, cwd=tmp, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True) as proc:
+    with tempfile.TemporaryFile() as errors, tempfile.TemporaryFile() as out, subprocess.Popen(
+            cmd, cwd=tmp, stdout=out, stderr=errors, start_new_session=True) as proc:
+        read, partial, shown = 0, b"", None
 
         def output():
             errors.seek(0)
             return errors.read()[-4000:].decode(errors="replace")
+
+        def progress():
+            # Only whole lines, and only when the whole percent changes, so the app isn't flooded.
+            # pread, not seek and read: the downloader writes through the same file offset.
+            nonlocal read, partial, shown
+            chunk = os.pread(out.fileno(), 1 << 20, read)
+            read += len(chunk)
+            lines = (partial + chunk).split(b"\n")
+            partial = lines.pop()[-1000:]
+            for value in progress_values(b"\n".join(lines).decode(errors="replace")):
+                if int(value) != shown:
+                    shown = int(value)
+                    tell(PROGRESS, f"{value:.1f}")
 
         try:
             while True:
@@ -402,7 +545,9 @@ def run_download(cmd, tmp, deadline):
                         if stat.st_size > sizes.get(stat.st_ino, 0):
                             sizes[stat.st_ino] = stat.st_size
                             deadline = time.monotonic() + IDLE_SECONDS
+                progress()
                 if proc.poll() is not None:
+                    progress()
                     return proc.returncode, deadline, output()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -604,10 +749,10 @@ def build_commands(post, tmp, config):
 
 def download(post):
     key, source, name = post["key"], post["source"], post["site"]["name"]
-    existing = sorted(p for p in ROOT.glob("????-??-??_" + key + "_*.*")
-                      if p.is_file() and p.suffix.lower() in MEDIA and p.stat().st_size)
+    about = {"page": source, "site": name}
+    existing = already_saved(ROOT, key)
     if existing:
-        return result(True, f"Already in {ROOT.name}", existing)
+        return result(True, f"Already in {ROOT.name}", existing, **about)
     config = load_config()
     errors = []
     with tempfile.TemporaryDirectory(dir=ROOT, prefix=".grabbit-") as tmp:
@@ -615,7 +760,7 @@ def download(post):
         deadline = time.monotonic() + IDLE_SECONDS
         for cmd, sub in commands:
             try:
-                code, deadline, err = run_download(cmd, tmp, deadline)
+                code, deadline, err = run_download(with_extras(cmd, sub), tmp, deadline)
                 errors.append(err)
                 # gallery-dl exits non-zero when one file of many fails. Keep what arrived.
                 # Other tools can leave partial intermediate files, so they must succeed.
@@ -624,7 +769,7 @@ def download(post):
             except subprocess.TimeoutExpired as e:
                 errors.append((e.stderr or b"").decode(errors="replace"))
                 return result(False, f"No progress for {IDLE_SECONDS} seconds. Check your connection.",
-                              reason="timeout")
+                              reason="timeout", **about)
             except OSError:
                 continue
             if sub == "f":
@@ -645,21 +790,24 @@ def download(post):
                     ["file", "-b", "--mime-type", str(files[0])]).startswith(b"image/"):
                 continue
             if files:
+                account = account_from(tmp)
                 saved = []
                 for i, p in enumerate(files, 1):
-                    stem = f"{day()}_{key}_{i:02}"
+                    stem = file_stem(key, i, account, config.get("naming", "date"))
                     converted = Path(tmp) / f"{stem}.mp4"
                     if needs_conversion(p):
+                        tell(STAGE, "convert")
                         lossless_copy(p, converted)
                         p = converted
                     dest = ROOT / (stem + p.suffix.lower())
                     publish(p, dest, source)
                     saved.append(dest)
-                return result(True, f"Saved {len(saved)} from {name} to {ROOT.name}", saved)
+                return result(True, f"Saved {len(saved)} from {name} to {ROOT.name}", saved,
+                              account=account, **about)
     if cookie_problem:
         errors.insert(0, cookie_problem)
     reason, message = explain(errors, missing)
-    return result(False, message, reason=reason)
+    return result(False, message, reason=reason, **about)
 
 
 def save_link(url):

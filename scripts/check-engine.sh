@@ -1,0 +1,8 @@
+#!/bin/zsh
+# Checks the app's side of running save.py (progress, answer, Cancel) with a stand-in engine.
+set -euo pipefail
+cd "${0:A:h}/.."
+mkdir -p build/obj
+swiftc -target "$(uname -m)-apple-macos13" Sources/Runtime.swift Sources/Engine.swift \
+    scripts/preview/engine/main.swift -o build/obj/engine-check
+build/obj/engine-check /usr/bin/python3 "$PWD/scripts/preview/engine/fake_save.py"

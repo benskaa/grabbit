@@ -202,7 +202,77 @@ const link = await tab.evaluate(() => {
         const site = SITES.find(s => s.rules.some(r => full(r.host, pageHost)))
         // Known sites first. If they find nothing, the picture or video under the pointer. Only
         // unknown sites may fall back to the page for a video: on known sites that page isn't a post.
-        return (site && known(site)) || generic(pointed, !site)
+        const found = (site && known(site)) || generic(pointed, !site)
+        flash(document, pointed, found)
+        return found
+    }
+
+    // Outlines what was grabbed for half a second, so it is clear what the shortcut took. A layer
+    // fixed on top of the page: it never moves anything or takes a click, and is removed after.
+    // Picks the box around the pointer that mentions the post or file (its id, or the file name),
+    // else the picture or video under the pointer, else the whole window when the page was taken.
+    function flash(document, pointed, link) {
+        try {
+            const view = document.defaultView
+            const root = document.documentElement
+            if (!link || !view || !view.requestAnimationFrame || !root) return
+            const width = view.innerWidth, height = view.innerHeight
+            const rect = e => e && e.getBoundingClientRect ? e.getBoundingClientRect() : null
+            const visible = r => r && r.width >= 24 && r.height >= 24 && r.bottom > 0 && r.right > 0
+                && r.top < height && r.left < width
+
+            let id = "", page = false
+            try {
+                const u = new URL(link.split("#")[0])
+                id = u.searchParams.get("v") || u.pathname.split("/").filter(Boolean).pop() || ""
+                page = u.href === view.location.href.split("#")[0]
+            } catch (e) {}
+            const mentions = e => id.length >= 3 && (
+                Array.from(e.attributes || []).some(a => a.value.includes(id)) ||
+                Array.from(e.querySelectorAll ? e.querySelectorAll("a[href]") : []).some(a => a.href.includes(id)))
+
+            let target = null
+            for (let e = pointed, depth = 0; e && e !== document.body && e !== root && depth < 12;
+                 e = e.parentElement, depth++) {
+                const r = rect(e)
+                if (r && r.width * r.height > width * height * 0.9) break  // As big as the page.
+                if (visible(r) && mentions(e)) { target = e; break }
+            }
+            if (!target && !page && pointed && pointed.closest) {
+                const media = pointed.closest("img, video, picture")
+                target = visible(rect(media)) ? media : visible(rect(pointed)) ? pointed : null
+            }
+
+            const inset = 3, r = rect(target)
+            let left = inset, top = inset, right = width - inset, bottom = height - inset
+            if (r) {
+                left = Math.max(r.left, inset); top = Math.max(r.top, inset)
+                right = Math.min(r.right, width - inset); bottom = Math.min(r.bottom, height - inset)
+            }
+
+            for (const old of document.querySelectorAll("[data-grabbit-flash]")) old.remove()
+            const ring = document.createElement("div")
+            ring.setAttribute("data-grabbit-flash", "")
+            ring.setAttribute("aria-hidden", "true")
+            const style = {
+                all: "initial", display: "block", position: "fixed", visibility: "visible",
+                left: left + "px", top: top + "px", width: Math.max(0, right - left) + "px",
+                height: Math.max(0, bottom - top) + "px", margin: "0", padding: "0", "box-sizing": "border-box",
+                border: "2px solid #0a84ff", "border-radius": "6px", background: "rgba(10, 132, 255, 0.08)",
+                "box-shadow": "0 0 0 4px rgba(10, 132, 255, 0.22)", "pointer-events": "none",
+                "z-index": "2147483647", opacity: "0", transition: "opacity 120ms ease-out",
+            }
+            for (const [name, value] of Object.entries(style)) ring.style.setProperty(name, value, "important")
+            // The system accent colour where the browser knows it. Ignored where it doesn't.
+            ring.style.setProperty("border-color", "AccentColor", "important")
+            root.appendChild(ring)
+            view.requestAnimationFrame(() => ring.style.setProperty("opacity", "1", "important"))
+            view.setTimeout(() => {
+                ring.style.setProperty("transition", "opacity 300ms ease-in", "important")
+                ring.style.setProperty("opacity", "0", "important")
+            }, 260)
+            view.setTimeout(() => ring.remove(), 620)
+        } catch (e) {}  // Showing it must never stop the grab.
     }
     // </core>
 

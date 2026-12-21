@@ -28,7 +28,16 @@ final class Config {
     static let defaultFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Grabbit")
     static let shared = Config()
 
-    var folder: URL?
+    /// Setting a folder also puts it first in recentFolders, for the Save To menu.
+    var folder: URL? {
+        didSet { if let folder { remember(folder) } }
+    }
+    /// Folders saved to lately, newest first, at most maxRecentFolders. The current one included.
+    var recentFolders: [URL] = []
+    static let maxRecentFolders = 8
+    /// How save.py names files: "date" (2026-12-21_Instagram_C0ffee_01.jpg), "date-account"
+    /// (2026-12-21_@natgeo_Instagram_C0ffee_01.jpg) or "account-date" (@natgeo_2026-12-21_…).
+    var naming = "date"
     var shortcut = Shortcut.standard
     /// "compatible": H.264 up to 1080p, opens everywhere. "best": whatever the site offers.
     var quality = "compatible"
@@ -55,6 +64,22 @@ final class Config {
         notifications = json["notifications"] as? Bool ?? notifications
         cookiesFrom = json["cookiesFrom"] as? String ?? ""
         setupDone = json["setupDone"] as? Bool ?? false
+        naming = json["naming"] as? String ?? naming
+        recentFolders = (json["recentFolders"] as? [String] ?? []).filter { !$0.isEmpty }
+            .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        if let folder, !recentFolders.contains(folder) { recentFolders.insert(folder, at: 0) }
+        recentFolders = Array(recentFolders.prefix(Config.maxRecentFolders))
+    }
+
+    private func remember(_ url: URL) {
+        recentFolders.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
+        recentFolders.insert(url, at: 0)
+        recentFolders = Array(recentFolders.prefix(Config.maxRecentFolders))
+    }
+
+    /// Forgets every recent folder but the current one.
+    func clearRecentFolders() {
+        recentFolders = folder.map { [$0] } ?? []
     }
 
     func save() {
@@ -67,6 +92,8 @@ final class Config {
         json["notifications"] = notifications
         json["cookiesFrom"] = cookiesFrom
         json["setupDone"] = setupDone
+        json["naming"] = naming
+        json["recentFolders"] = recentFolders.map(\.path)
         try? FileManager.default.createDirectory(at: Config.supportFolder, withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: Config.file)

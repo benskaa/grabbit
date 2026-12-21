@@ -22,9 +22,33 @@ var pending = 0
 var lastSaved: [String] = []
 var revision = 0
 var updateProgress: String?
+/// How far the running download is, in percent, when the downloader says. "convert" while a video
+/// is turned into H.264 after it arrived.
+var downloadProgress: Double?
+var downloadStage: String?
 let statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
 
 func idleTitle() -> String { "Point at a post and press \(Config.shared.shortcut.display)" }
+
+/// Next to the icon while downloads run: "↓ 42%" for the running one, "+1" for each one waiting.
+func busySymbol() -> String {
+    let waiting = pending > 1 ? " +\(pending - 1)" : ""
+    if downloadStage == "convert" { return " ↓ …" + waiting }
+    if let downloadProgress { return " ↓ \(Int(downloadProgress))%" + waiting }
+    return " ↓\(pending)"
+}
+
+/// Shows the running download's progress in the menu bar and the menu.
+func showProgress() {
+    guard pending > 0 else { return }
+    item.button?.title = busySymbol()
+    guard updateProgress == nil else { return }
+    if downloadStage == "convert" {
+        statusLine.title = "Converting video to H.264 …"
+    } else if let downloadProgress {
+        statusLine.title = "Downloading … \(Int(downloadProgress))%"
+    }
+}
 
 /// Shows a message in the menu and a short symbol next to the icon.
 func show(_ message: String, _ symbol: String) {
@@ -32,7 +56,7 @@ func show(_ message: String, _ symbol: String) {
     let id = revision
     statusLine.title = updateProgress ?? message
     item.button?.toolTip = message
-    item.button?.title = pending > 0 ? " ↓\(pending)" : " " + symbol
+    item.button?.title = pending > 0 ? busySymbol() : " " + symbol
     DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
         if revision == id && pending == 0 {
             item.button?.title = ""
@@ -59,34 +83,14 @@ func linkData(_ clip: NSPasteboard) -> Data? {
 }
 
 /// Runs save.py. Calls back on the main queue with its JSON answer, or nil if it could not run.
-/// Tool updates run on their own queue, so a slow update never holds up a download.
+/// progress is called on the main queue for each progress line. Tool updates run on their own
+/// queue, so a slow update never holds up a download.
 let updater = DispatchQueue(label: "grabbit-update")
 func runEngine(_ mode: String, input: Data = Data(), timeout: TimeInterval = 600, on queue: DispatchQueue = worker,
+               job: EngineJob? = nil, progress: ((EngineProgress) -> Void)? = nil,
                done: @escaping ([String: Any]?) -> Void) {
-    queue.async {
-        let process = Process(), stdin = Pipe(), stdout = Pipe()
-        process.executableURL = URL(fileURLWithPath: Runtime.python)
-        process.arguments = ["-I", resources + "/save.py", mode]
-        process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        var answer: [String: Any]?
-        do {
-            try process.run()
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if process.isRunning { process.terminate() }
-            }
-            try? stdin.fileHandleForWriting.write(contentsOf: input)
-            try? stdin.fileHandleForWriting.close()
-            let bytes = stdout.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            if process.terminationStatus == 0,
-               let line = String(decoding: bytes, as: UTF8.self).split(whereSeparator: { $0.isNewline }).last {
-                answer = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-            }
-        } catch {}
-        DispatchQueue.main.async { done(answer) }
-    }
+    runScript(python: Runtime.python, script: resources + "/save.py", mode, input: input, timeout: timeout,
+              on: queue, job: job, progress: progress, done: done)
 }
 
 /// The capture script with the site files filled in. Sites in Application Support override bundled ones.
@@ -206,6 +210,62 @@ class Actions: NSObject {
 
     @objc func setupBrowser() { BrowserBridge.showSetup() }
 
+    // MARK: Cancel
+
+    /// Stops the running download and the ones waiting.
+    @objc func cancel() {
+        guard !jobs.isEmpty else { return }
+        jobs.forEach { $0.cancel() }
+        statusLine.title = "Cancelling …"
+    }
+
+    func updateCancelItem() {
+        cancelItem.isHidden = jobs.isEmpty
+        cancelItem.title = jobs.count > 1 ? "Cancel \(jobs.count) Downloads" : "Cancel Download"
+    }
+
+    // MARK: History and folders
+
+    @objc func showHistory() {
+        HistoryWindow.shared.shortcut = Config.shared.shortcut.display
+        HistoryWindow.shared.show()
+    }
+
+    @objc func revealGrab(_ sender: NSMenuItem) {
+        let files = (sender.representedObject as? [URL] ?? []).filter { FileManager.default.fileExists(atPath: $0.path) }
+        if files.isEmpty { NSSound.beep() } else { NSWorkspace.shared.activateFileViewerSelecting(files) }
+    }
+
+    @objc func pickFolder(_ sender: NSMenuItem) {
+        guard let folder = sender.representedObject as? URL else { return }
+        useFolder(folder)
+    }
+
+    @objc func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Save here"
+        panel.message = "Where should Grabbit save what you download?"
+        panel.directoryURL = Config.shared.saveFolder
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url { useFolder(url) }
+    }
+
+    @objc func clearFolders() {
+        Config.shared.clearRecentFolders()
+        Config.shared.save()
+    }
+
+    /// save.py reads the folder from config.json on every run, so the next grab goes there.
+    func useFolder(_ folder: URL) {
+        Config.shared.folder = folder
+        Config.shared.save()
+        SettingsWindow.shared.reload()
+        show("Saving to \(folder.lastPathComponent)", "→")
+    }
+
     @objc func save() {
         guard let data = linkData(NSPasteboard.general) else {
             show("Copy the post link first", "Copy link")
@@ -227,13 +287,36 @@ class Actions: NSObject {
         enqueue(png, mode: "png", link: nil)
     }
 
+    /// Downloads running or waiting, for Cancel.
+    var jobs: [EngineJob] = []
+
     func enqueue(_ data: Data, mode: String, link: String?) {
         pending += 1
+        let job = EngineJob()
+        jobs.append(job)
+        updateCancelItem()
         show("Saving …", "")
         // save.py stops a download itself after 15 seconds without progress, so a long limit here
         // only catches a stuck engine. Big files that keep coming in may take their time.
-        runEngine(mode, input: data, timeout: 3 * 3600) { answer in
+        runEngine(mode, input: data, timeout: 3 * 3600, job: job, progress: { event in
+            // Only the running download, and not after it finished or was cancelled.
+            guard !job.isCancelled, self.jobs.contains(where: { $0 === job }) else { return }
+            switch event {
+            case .percent(let value): downloadProgress = value; downloadStage = nil
+            case .stage(let stage): downloadStage = stage
+            }
+            showProgress()
+        }) { answer in
             pending -= 1
+            downloadProgress = nil
+            downloadStage = nil
+            self.jobs.removeAll { $0 === job }
+            self.updateCancelItem()
+            if job.isCancelled {
+                // The user asked for it. No joke, no sound, no notification.
+                show("Download cancelled.", "×")
+                return
+            }
             guard let answer else {
                 let message = Runtime.hasPython
                     ? "Grabbit couldn't run. Try quitting and opening it again."
@@ -253,6 +336,10 @@ class Actions: NSObject {
             if ok {
                 lastSaved = files
                 showLastItem.isEnabled = !files.isEmpty
+                History.shared.record(files: files,
+                                      page: answer["page"] as? String ?? link,
+                                      site: answer["site"] as? String ?? (mode == "png" ? "Copied image" : nil),
+                                      account: answer["account"] as? String)
                 Notifier.shared.saved(message, files: files, title: joke)
             } else {
                 Notifier.shared.failed(message, link: link, title: joke)
@@ -268,12 +355,42 @@ func add(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem 
     entry.target = actions
     return entry
 }
+let cancelItem = add("Cancel Download", #selector(Actions.cancel), key: ".")
+cancelItem.isHidden = true
 menu.addItem(.separator())
 _ = add("Save copied link", #selector(Actions.save))
 _ = add("Save copied image", #selector(Actions.saveImage))
 let showLastItem = add("Show last saved in Finder", #selector(Actions.showLast))
 showLastItem.isEnabled = false
 _ = add("Open save folder", #selector(Actions.openFolder))
+
+/// Fills the Save To and Recent submenus each time one opens.
+final class SubmenuFiller: NSObject, NSMenuDelegate {
+    let saveTo = NSMenu(title: "Save To")
+    let recent = NSMenu(title: "Recent")
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === saveTo {
+            Menus.fillSaveTo(menu, folders: Config.shared.recentFolders, current: Config.shared.saveFolder,
+                             target: actions, pick: #selector(Actions.pickFolder(_:)),
+                             choose: #selector(Actions.chooseFolder), clear: #selector(Actions.clearFolders))
+        } else if menu === recent {
+            Menus.fillRecent(menu, grabs: History.shared.recent(5), target: actions,
+                             reveal: #selector(Actions.revealGrab(_:)), showAll: #selector(Actions.showHistory))
+        }
+    }
+}
+let submenus = SubmenuFiller()
+func addSubmenu(_ submenu: NSMenu) {
+    submenu.delegate = submenus
+    submenu.autoenablesItems = false
+    let entry = menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "")
+    entry.submenu = submenu
+}
+addSubmenu(submenus.saveTo)
+menu.addItem(.separator())
+_ = add("History …", #selector(Actions.showHistory), key: "y")
+addSubmenu(submenus.recent)
 menu.addItem(.separator())
 _ = add("Settings …", #selector(Actions.openSettings), key: ",")
 let updateItem = menu.addItem(withTitle: "Check for Updates …", action: #selector(Updater.performUpdate), keyEquivalent: "")

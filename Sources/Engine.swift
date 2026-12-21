@@ -1,0 +1,101 @@
+import Foundation
+
+/// One run of save.py that the user can stop with Cancel, whether it runs or still waits its turn.
+final class EngineJob {
+    private let lock = NSLock()
+    private var process: Process?
+    private var stopped = false
+
+    var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stopped
+    }
+
+    /// Stops the run with SIGTERM. save.py then stops its downloader and cleans up after itself.
+    func cancel() {
+        lock.lock()
+        stopped = true
+        let running = process
+        lock.unlock()
+        if running?.isRunning == true { running?.terminate() }
+    }
+
+    /// Called once the process runs. False if Cancel came first.
+    func started(_ process: Process) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        self.process = process
+        return !stopped
+    }
+}
+
+/// What save.py says while it works, from its GRABBIT-PROGRESS and GRABBIT-STAGE lines on stderr.
+enum EngineProgress {
+    case percent(Double)
+    case stage(String)
+
+    init?(line: Substring) {
+        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        switch parts[0] {
+        case "GRABBIT-PROGRESS": guard let value = Double(parts[1]), value.isFinite else { return nil }
+                                 self = .percent(min(max(value, 0), 100))
+        case "GRABBIT-STAGE": self = .stage(parts[1].trimmingCharacters(in: .whitespaces))
+        default: return nil
+        }
+    }
+}
+
+/// Runs a save.py: `python -I script mode`, with input on stdin. Calls back on the main queue with
+/// the JSON on the last line of its output, or nil if it could not run or failed. progress is
+/// called on the main queue for each progress line it prints on stderr. A job lets Cancel stop it,
+/// also while it still waits for the queue.
+func runScript(python: String, script: String, _ mode: String, input: Data, timeout: TimeInterval,
+               on queue: DispatchQueue, job: EngineJob? = nil, progress: ((EngineProgress) -> Void)? = nil,
+               done: @escaping ([String: Any]?) -> Void) {
+    queue.async {
+        // Cancelled while it waited its turn.
+        if job?.isCancelled == true { DispatchQueue.main.async { done(nil) }; return }
+        let process = Process(), stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        process.executableURL = URL(fileURLWithPath: python)
+        process.arguments = ["-I", script, mode]
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        if let progress {
+            // Read as it comes, line by line. Reading all of it also keeps the pipe from filling up.
+            var pendingBytes = Data()
+            process.standardError = stderr
+            stderr.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                if chunk.isEmpty { handle.readabilityHandler = nil; return }
+                pendingBytes.append(chunk)
+                while let end = pendingBytes.firstIndex(of: UInt8(ascii: "\n")) {
+                    let line = String(decoding: pendingBytes[pendingBytes.startIndex..<end], as: UTF8.self)
+                    pendingBytes.removeSubrange(pendingBytes.startIndex...end)
+                    if let event = EngineProgress(line: line[...]) { DispatchQueue.main.async { progress(event) } }
+                }
+                if pendingBytes.count > 65536 { pendingBytes.removeAll() }
+            }
+        } else {
+            process.standardError = FileHandle.nullDevice
+        }
+        var answer: [String: Any]?
+        do {
+            try process.run()
+            if let job, !job.started(process) { process.terminate() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if process.isRunning { process.terminate() }
+            }
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
+            let bytes = stdout.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            if process.terminationStatus == 0,
+               let line = String(decoding: bytes, as: UTF8.self).split(whereSeparator: { $0.isNewline }).last {
+                answer = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+            }
+        } catch {}
+        stderr.fileHandleForReading.readabilityHandler = nil
+        DispatchQueue.main.async { done(answer) }
+    }
+}
+
