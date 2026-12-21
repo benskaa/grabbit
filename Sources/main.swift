@@ -40,10 +40,10 @@ func show(_ message: String, _ symbol: String) {
     }
 }
 item.button?.image = {
-    // The rabbit, drawn as a template image so macOS colours it for light and dark menu bars.
+    // The rabbit's head from the app icon, in its own black and white, so it matches the logo.
     if let icon = NSImage(named: "MenuBarIcon") {
-        icon.isTemplate = true
-        icon.size = NSSize(width: 18, height: 18)
+        icon.isTemplate = false
+        icon.size = NSSize(width: 18 * icon.size.width / max(icon.size.height, 1), height: 18)
         icon.accessibilityDescription = "Grabbit"
         return icon
     }
