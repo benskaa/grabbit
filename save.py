@@ -30,7 +30,9 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 HERE = Path(__file__).resolve().parent
-SUPPORT = Path.home() / "Library/Application Support/Grabbit"
+# GRABBIT_SUPPORT and GRABBIT_FOLDER replace the settings folder and the save folder, for tests
+# that must not touch the real ones (scripts/live-check.py).
+SUPPORT = Path(os.environ.get("GRABBIT_SUPPORT") or Path.home() / "Library/Application Support/Grabbit")
 # Updated copies first, then the tools inside the app, then the user's own (Homebrew and friends).
 # ffmpeg and ffprobe are called by name, here and by yt-dlp, so the order matters.
 os.environ["PATH"] = ":".join([str(SUPPORT / "bin"), str(HERE / "bin"), str(Path.home() / ".local/bin"),
@@ -52,7 +54,8 @@ def load_config():
 
 
 def root_folder():
-    return Path(os.path.expanduser(str(load_config().get("folder") or "~/Documents/Grabbit")))
+    folder = os.environ.get("GRABBIT_FOLDER") or load_config().get("folder") or "~/Documents/Grabbit"
+    return Path(os.path.expanduser(str(folder)))
 
 
 ROOT = root_folder()
