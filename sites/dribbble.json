@@ -11,6 +11,7 @@
     }
   ],
   "capture": {
+    "mediaPattern": "^https://cdn\\.dribbble\\.com/(?:userupload/|users/\\d+/screenshots/)",
     "cards": ["[data-shot-item]", "li[id^='screenshot-']", ".shot2-item", ".shot-thumbnail"],
     "links": ["a[href*='/shots/']"]
   }

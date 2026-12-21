@@ -1,6 +1,7 @@
 {
   "name": "X (Twitter)",
   "key": "X",
+  "download": { "compatibleArgs": ["-S", "vcodec:h264,res:1080,acodec:m4a"] },
   "rules": [
     {
       "host": "x\\.com|twitter\\.com",

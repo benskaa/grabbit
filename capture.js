@@ -215,7 +215,19 @@ const link = await tab.evaluate(() => {
         const site = SITES.find(s => s.rules.some(r => full(r.host, pageHost)))
         // Known sites first. If they find nothing, the picture or video under the pointer. Only
         // unknown sites may fall back to the page for a video: on known sites that page isn't a post.
-        const found = (site && known(site)) || generic(pointed, !site)
+        const post = site && known(site)
+        let found = post || generic(pointed, !site)
+        // A shot can be visible in the browser while the downloader cannot read its page.
+        // Only use the actual upload under the pointer, never an avatar or a video poster.
+        const pattern = site?.capture?.mediaPattern
+        if (post && pattern && pointed) {
+            const media = pointed.closest("img, video") || underneath(pointed)[0]
+            const file = media?.tagName === "IMG" ? bestImage(media)
+                : media?.tagName === "VIDEO" ? fromVideo(media, false) : ""
+            if (file && new RegExp(pattern).test(file)) {
+                found = file.split("#")[0] + "#grabbit-from=" + encodeURIComponent(post)
+            }
+        }
         flash(document, pointed, found)
         return found
     }

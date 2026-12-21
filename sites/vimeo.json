@@ -3,6 +3,7 @@
   "key": "VM",
   "download": {
     "methods": ["video", "gallery"],
+    "compatibleArgs": ["-S", "vcodec:h264,res:1080,acodec:m4a"],
     "videoArgs": ["--referer", "https://vimeo.com/"]
   },
   "rules": [

@@ -214,6 +214,32 @@ class Extension(unittest.TestCase):
 
 
 class Codec(unittest.TestCase):
+    def test_compatible_formats(self):
+        for url in ("https://x.com/NASA/status/123", "https://vimeo.com/1248920630"):
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(save, "ytdlp_command", return_value=["yt-dlp"]):
+                post = save.parse(url)
+                for quality in ("compatible", "best"):
+                    commands, _ = save.build_commands(post, tmp, {"quality": quality})
+                    video = next(cmd for cmd, sub in commands if sub == "v")
+                    if quality == "compatible":
+                        self.assertEqual(video[video.index("-S") + 1], "vcodec:h264,res:1080,acodec:m4a")
+                    else:
+                        self.assertNotIn("-S", video)
+
+    def test_conversion(self):
+        for codec in ("vp9", "av1", "h264"):
+            with mock.patch.object(save, "video_codec", return_value=codec):
+                self.assertEqual(save.needs_conversion(Path("clip.mp4")), codec != "h264")
+        for audio, expected in (("opus", "aac"), ("aac", "copy")):
+            with mock.patch.object(save.subprocess, "run") as run:
+                run.return_value.stderr = f"  Stream #0:1: Audio: {audio}, 48000 Hz"
+                save.compatible_copy("clip.webm", "clip.mp4")
+                cmd = run.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("-crf") + 1], "14")
+                self.assertEqual(cmd[cmd.index("-pix_fmt") + 1], "yuv420p")
+                self.assertEqual(cmd[cmd.index("-c:a") + 1], expected)
+
     def test_codec_from_ffmpeg(self):
         text = ("Input #0, matroska,webm, from 'a.webm':\n"
                 "  Stream #0:0(eng): Video: vp9 (Profile 0), yuv420p(tv), 1920x1080, SAR 1:1, 25 fps\n"

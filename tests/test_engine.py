@@ -267,7 +267,7 @@ class Results(unittest.TestCase):
                 mock.patch.object(save, "build_commands", return_value=(commands, [])), \
                 mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
                 mock.patch.object(save, "needs_conversion", lambda p: p.suffix == ".mp4"), \
-                mock.patch.object(save, "tell"), mock.patch.object(save, "lossless_copy", side_effect=save.Stopped):
+                mock.patch.object(save, "tell"), mock.patch.object(save, "compatible_copy", side_effect=save.Stopped):
             with self.assertRaises(save.Stopped):
                 save.download(post)
             self.assertEqual(list(Path(tmp).iterdir()), [])
