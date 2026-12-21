@@ -1,37 +1,37 @@
 # Grabbit
 
-Peker du på noe i nettleseren og trykker **⌃⌥S**, så lastes det ned. Liten menylinje-app for Mac.
+Point at something in your browser, press **⌃⌥S**, and it downloads. A small menu-bar app for macOS.
 
-Støtter i dag Instagram, X/Twitter, Reddit, YouTube og Vimeo. Mer kommer, blant annet Behance og Pinterest.
+Supported today: Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance. More to come.
 
-Peker du på et innlegg i en liste, tas det. Ellers tas siden du står på. Snarveien virker i Aside (nettleseren). «Lagre kopiert lenke» i menyen virker uten.
+If you point at a post in a feed or list, that post is saved. Otherwise the page you are on is saved. The hotkey works in Aside, the browser. "Save copied link" in the menu works without it.
 
-## Krever
-- Mac med Aside og kommandolinjeverktøyet `~/.local/bin/aside`
-- Homebrew med `brew install gallery-dl yt-dlp ffmpeg`
-- Xcode-verktøy: `xcode-select --install`
+## Requirements
+- A Mac (Apple silicon) with Aside and its command-line tool at `~/.local/bin/aside`
+- Homebrew, then `brew install gallery-dl yt-dlp ffmpeg`
+- Xcode command-line tools: `xcode-select --install`
 
-## Installer
+## Install
 ```
 git clone https://github.com/wiltrus/grabbit.git
 cd grabbit
-./install.sh                    # lagrer i ~/Documents/Grabbit
-./install.sh ~/Documents/Ref    # eller i en annen mappe
+./install.sh                    # saves to ~/Documents/Grabbit
+./install.sh ~/Documents/Ref    # or to another folder
 ```
-Kjør `install.sh` på nytt for å oppdatere eller bytte mappe. Første gang spør macOS om tilgang til mappen.
+Run `install.sh` again to update or change folder. macOS asks for folder access the first time. Say yes.
 
-## Bruk
-- **⌃⌥S** i Aside: laster ned det du peker på.
-- Menyikonet: «Lagre kopiert lenke», «Lagre kopiert bilde» og «Åpne lagringsmappen».
-- Ikonet viser ↓ mens noe lastes, ✓ når det er lagret og ! ved feil.
+## Use
+- **⌃⌥S** in Aside: downloads what you are pointing at.
+- Menu-bar icon: "Save copied link", "Save copied image" and "Open save folder".
+- The icon shows ↓ while downloading, ✓ when saved and ! on failure.
 
-## Begrensninger
-- Snarveien virker bare i Aside.
-- YouTube lastes ned som H.264 opptil 1080p. VP9 konverteres tapsfritt til H.264.
-- DRM-beskyttede og private videoer kan ikke lastes ned.
-- Last bare ned det du har lov til å bruke. Respekter opphavsrett.
+## Limits
+- The hotkey only works in Aside.
+- YouTube is downloaded as H.264 up to 1080p. VP9 video is converted losslessly to H.264.
+- DRM-protected and private videos cannot be downloaded.
+- Only download what you have the right to use. Respect copyright.
 
-## Avinstaller
+## Uninstall
 ```
 launchctl bootout gui/$(id -u)/no.wiltrus.grabbit
 rm -rf ~/Applications/Grabbit.app ~/Library/LaunchAgents/no.wiltrus.grabbit.plist "$HOME/Library/Application Support/Grabbit"

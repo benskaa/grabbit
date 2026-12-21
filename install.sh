@@ -1,34 +1,37 @@
 #!/bin/zsh
-# Bruk: ./install.sh [mappe]   Standard mappe: ~/Documents/Grabbit
+# Usage: ./install.sh [folder]   Default folder: ~/Documents/Grabbit
 set -eu
 cd "${0:A:h}"
-gammel="$HOME/Library/Application Support/Stilfangst/config.json"
-mappe="${1:-}"
-# Tar over mappen fra Stilfangst, forgjengeren til Grabbit, hvis den finnes.
-if [ -z "$mappe" ] && [ -f "$gammel" ]; then
-    mappe=$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mappe"])' "$gammel" 2>/dev/null || true)
+folder="${1:-}"
+# Keep the folder from an earlier install (or from Stilfangst, Grabbit's predecessor).
+if [ -z "$folder" ]; then
+    for cfg in "$HOME/Library/Application Support/Grabbit/config.json" "$HOME/Library/Application Support/Stilfangst/config.json"; do
+        [ -f "$cfg" ] || continue
+        folder=$(/usr/bin/python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c.get("folder") or c.get("mappe") or "")' "$cfg" 2>/dev/null || true)
+        [ -n "$folder" ] && break
+    done
 fi
-mappe="${mappe:-$HOME/Documents/Grabbit}"
-mappe="${mappe/#\~/$HOME}"
+folder="${folder:-$HOME/Documents/Grabbit}"
+folder="${folder/#\~/$HOME}"
 
-# Sjekk det som trengs før noe installeres.
-mangler=()
-command -v swiftc >/dev/null || mangler+=("swiftc (kjør: xcode-select --install)")
+# Check requirements before installing anything.
+missing=()
+command -v swiftc >/dev/null || missing+=("swiftc (run: xcode-select --install)")
 gdl="$HOME/.local/bin/gallery-dl"; [ -x "$gdl" ] || gdl=/opt/homebrew/bin/gallery-dl
-[ -x "$gdl" ] || mangler+=("gallery-dl (kjør: brew install gallery-dl)")
-[ -x /opt/homebrew/bin/yt-dlp ] || mangler+=("yt-dlp (kjør: brew install yt-dlp)")
-[ -x /opt/homebrew/bin/ffmpeg ] || mangler+=("ffmpeg (kjør: brew install ffmpeg)")
-[ -x "$HOME/.local/bin/aside" ] || mangler+=("Aside med kommandolinjeverktøyet ~/.local/bin/aside")
-if (( ${#mangler} )); then
-    echo "Mangler:"; printf ' - %s\n' "${mangler[@]}"; exit 1
+[ -x "$gdl" ] || missing+=("gallery-dl (run: brew install gallery-dl)")
+[ -x /opt/homebrew/bin/yt-dlp ] || missing+=("yt-dlp (run: brew install yt-dlp)")
+[ -x /opt/homebrew/bin/ffmpeg ] || missing+=("ffmpeg (run: brew install ffmpeg)")
+[ -x "$HOME/.local/bin/aside" ] || missing+=("Aside with its command-line tool at ~/.local/bin/aside")
+if (( ${#missing} )); then
+    echo "Missing:"; printf ' - %s\n' "${missing[@]}"; exit 1
 fi
 
 app="$HOME/Applications/Grabbit.app"
 label=no.wiltrus.grabbit
 plist="$HOME/Library/LaunchAgents/$label.plist"
 config="$HOME/Library/Application Support/Grabbit"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$HOME/Library/LaunchAgents" "$config" "$mappe"
-/usr/bin/python3 -I -c 'import json,sys; json.dump({"mappe": sys.argv[1]}, open(sys.argv[2], "w"), ensure_ascii=False)' "$mappe" "$config/config.json"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$HOME/Library/LaunchAgents" "$config" "$folder"
+/usr/bin/python3 -I -c 'import json,sys; json.dump({"folder": sys.argv[1]}, open(sys.argv[2], "w"), ensure_ascii=False)' "$folder" "$config/config.json"
 swiftc main.swift -o "$app/Contents/MacOS/Grabbit"
 cp save.py capture.js "$app/Contents/Resources/"
 /usr/bin/python3 - "$app" "$label" "$plist" <<'PY'
@@ -37,9 +40,9 @@ from pathlib import Path
 app,label,plist=sys.argv[1:]
 info=dict(CFBundleIdentifier=label,CFBundleName="Grabbit",CFBundleExecutable="Grabbit",
           CFBundlePackageType="APPL",CFBundleVersion="1",LSUIElement=True,
-          NSDocumentsFolderUsageDescription="Lagrer referanser i mappen du valgte.",
-          NSDesktopFolderUsageDescription="Lagrer referanser i mappen du valgte.",
-          NSDownloadsFolderUsageDescription="Lagrer referanser i mappen du valgte.")
+          NSDocumentsFolderUsageDescription="Saves your captures to the folder you chose.",
+          NSDesktopFolderUsageDescription="Saves your captures to the folder you chose.",
+          NSDownloadsFolderUsageDescription="Saves your captures to the folder you chose.")
 Path(app,"Contents/Info.plist").write_bytes(plistlib.dumps(info))
 agent=dict(Label=label,ProgramArguments=[app+"/Contents/MacOS/Grabbit"],RunAtLoad=True,
            StandardOutPath=str(Path.home()/"Library/Logs/Grabbit.log"))
@@ -56,10 +59,10 @@ if launchctl print "$domain/$label" >/dev/null 2>&1; then
 fi
 launchctl bootstrap "$domain" "$plist"
 
-# Fjern Stilfangst hvis den er installert fra før.
+# Remove Stilfangst if it was installed before.
 if [ -f "$HOME/Library/LaunchAgents/no.local.stilfangst.plist" ]; then
     launchctl bootout "$domain/no.local.stilfangst" 2>/dev/null || true
     rm -f "$HOME/Library/LaunchAgents/no.local.stilfangst.plist"
     rm -rf "$HOME/Applications/Stilfangst.app"
 fi
-echo "Ferdig. Lagrer i $mappe. Trykk ⌃⌥S i Aside."
+echo "Done. Saving to $folder. Press ⌃⌥S in Aside."

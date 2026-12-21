@@ -6,20 +6,20 @@ app.setActivationPolicy(.accessory)
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 let menu = NSMenu()
 item.menu = menu
-// Mappen velges ved installasjon og ligger i ~/Library/Application Support/Grabbit/config.json.
+// The folder is chosen at install time and stored in ~/Library/Application Support/Grabbit/config.json.
 let folder: URL = {
     let home = FileManager.default.homeDirectoryForCurrentUser
     let file = home.appendingPathComponent("Library/Application Support/Grabbit/config.json")
     if let data = try? Data(contentsOf: file),
        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-       let path = json["mappe"] as? String, !path.isEmpty {
+       let path = json["folder"] as? String, !path.isEmpty {
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
     return home.appendingPathComponent("Documents/Grabbit")
 }()
 let worker = DispatchQueue(label: "grabbit")
 var pending = 0
-let status = menu.addItem(withTitle: "Pek på innlegg i Aside    ⌃⌥S", action: nil, keyEquivalent: "")
+let status = menu.addItem(withTitle: "Point at a post in Aside    ⌃⌥S", action: nil, keyEquivalent: "")
 var revision = 0
 func show(_ message: String, _ symbol: String) {
     revision += 1
@@ -45,14 +45,14 @@ class Actions: NSObject {
     var capturing = false
     func capture() {
         guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "at.studio.AsideBrowser" else {
-            show("Åpne innlegget i Aside, eller velg Lagre kopiert lenke i menyen", "Åpne Aside")
+            show("Open the post in Aside, or choose Save copied link in the menu", "Open Aside")
             NSSound.beep()
             return
         }
         guard !capturing else { NSSound.beep(); return }
         capturing = true
-        show("Finner innlegg i Aside …", "…")
-        // Les pekeren med én gang, også mens forrige nedlasting pågår.
+        show("Finding post in Aside …", "…")
+        // Read the pointer right away, even while the previous download is running.
         DispatchQueue.global(qos: .userInitiated).async {
             let cli = Process(), output = Pipe()
             cli.executableURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/aside")
@@ -77,11 +77,11 @@ class Actions: NSObject {
                 }
             } catch {}
             let result = url
-            let error = failed ? "Fikk ikke kontakt med Aside" : "Pek på eller åpne innlegget"
+            let error = failed ? "Could not reach Aside" : "Point at or open a post"
             DispatchQueue.main.async {
                 self.capturing = false
                 guard let link = result else {
-                    show(error, failed ? "Aside?" : "Pek på innlegg")
+                    show(error, failed ? "Aside?" : "Point at a post")
                     NSSound.beep()
                     return
                 }
@@ -91,7 +91,7 @@ class Actions: NSObject {
     }
     @objc func save() {
         guard let data = linkData(NSPasteboard.general) else {
-            show("Kopier lenken til innlegget først", "Kopier lenke")
+            show("Copy the post link first", "Copy link")
             NSSound.beep()
             return
         }
@@ -102,7 +102,7 @@ class Actions: NSObject {
         guard let png = clip.data(forType: .png) ?? clip.data(forType: .tiff).flatMap({
             NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:])
         }) else {
-            show("Kopier et bilde først", "?")
+            show("Copy an image first", "?")
             NSSound.beep()
             return
         }
@@ -110,14 +110,14 @@ class Actions: NSObject {
     }
     func enqueue(_ data: Data, mode inputMode: String) {
         pending += 1
-        show("Lagrer …", "")
+        show("Saving …", "")
         worker.async {
             let p = Process(), input = Pipe(), output = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
             p.arguments = ["-I", Bundle.main.resourcePath! + "/save.py", inputMode]
             p.standardInput = input
             p.standardOutput = output
-            var result = "Kunne ikke lagre. Sjekk tilgang til Dokumenter."
+            var result = "Could not save. Check folder access."
             do {
                 try p.run()
                 try input.fileHandleForWriting.write(contentsOf: data)
@@ -131,7 +131,7 @@ class Actions: NSObject {
             let message = result
             DispatchQueue.main.async {
                 pending -= 1
-                let ok = message.hasPrefix("Lagret") || message.hasPrefix("Finnes")
+                let ok = message.hasPrefix("Saved") || message.hasPrefix("Already")
                 show(message, ok ? "✓" : "!")
                 if !ok { NSSound.beep() }
             }
@@ -143,11 +143,11 @@ func add(_ title: String, _ selector: Selector) {
     menu.addItem(withTitle: title, action: selector, keyEquivalent: "").target = actions
 }
 menu.addItem(.separator())
-add("Lagre kopiert lenke", #selector(Actions.save))
-add("Lagre kopiert bilde", #selector(Actions.saveImage))
-add("Åpne lagringsmappen", #selector(Actions.openFolder))
+add("Save copied link", #selector(Actions.save))
+add("Save copied image", #selector(Actions.saveImage))
+add("Open save folder", #selector(Actions.openFolder))
 menu.addItem(.separator())
-add("Avslutt Grabbit", #selector(Actions.quit))
+add("Quit Grabbit", #selector(Actions.quit))
 var key: EventHotKeyRef?
 var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
 let handler = InstallEventHandler(GetApplicationEventTarget(), { _,_,_ in

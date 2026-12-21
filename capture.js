@@ -1,15 +1,17 @@
-// Kjøres lokalt av Aside ved tastetrykk. Returner bare en gjenkjent innleggsadresse.
+// Run locally by Aside on the hotkey. Prints only a recognised post URL.
 const tab = await attachActiveBrowserTab()
 const supported = /^https:\/\/(?:(?:www|mobile|old|new|m)\.)?(?:instagram\.com|x\.com|twitter\.com|reddit\.com|youtube\.com|vimeo\.com)\//
 if (supported.test(tab.url())) {
     const result = await tab.evaluate(() => {
-        const host = location.hostname.replace(/^(www|mobile|old|new|m)\./, "")
+        const host = location.hostname.replace(/^(www|mobile|old|new|m)\./, "").replace(/^(?:[a-z]{2}\.)?pinterest\.[a-z.]{2,6}$/, "pinterest")
         const pattern = {
             "instagram.com": /^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/[\w-]+\/?$/,
             "x.com": /^\/(?:\w+|i\/web)\/status\/\d+(?:\/(?:photo|video)\/\d+)?\/?$/,
             "twitter.com": /^\/(?:\w+|i\/web)\/status\/\d+(?:\/(?:photo|video)\/\d+)?\/?$/,
             "youtube.com": /^\/(?:watch|shorts\/|live\/)/,
             "vimeo.com": /^\/./,
+            "pinterest": /^\/pin\/\d+\/?$/,
+            "behance.net": /^\/gallery\/\d+(?:\/[^/]*)?\/?$/,
             "reddit.com": /^\/(?:(?:r\/\w+\/)?comments|gallery)\/[a-z0-9]+(?:\/[^/]+)?\/?$/
         }[host]
         if (!pattern) return ""
@@ -19,6 +21,15 @@ if (supported.test(tab.url())) {
             return u.origin === location.origin && pattern.test(u.pathname) ? u.origin + u.pathname : ""
         }
         const pointed = Array.from(document.querySelectorAll(":hover")).pop()
+        if (host === "pinterest" || host === "behance.net") {
+            const link = pointed?.closest("a[href]")?.href
+            const cardSelector = host === "pinterest"
+                ? "[data-test-id='pin'], [data-test-id='pinWrapper'], [role='listitem']"
+                : "[class*='ProjectCover'], [class*='project-cover'], [class*='Project-']"
+            const card = pointed?.closest(cardSelector)
+            const anchor = host === "pinterest" ? "a[href*='/pin/']" : "a[href*='/gallery/']"
+            return post(link) || post(card?.querySelector(anchor)?.href) || post(location.href)
+        }
         if (host === "vimeo.com") {
             const video = href => {
                 if (!href) return ""

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 def _mappe():
     try:
         config = json.loads((Path.home() / "Library/Application Support/Grabbit/config.json").read_text())
-        return Path(os.path.expanduser(config["mappe"]))
+        return Path(os.path.expanduser(config["folder"]))
     except (OSError, ValueError, KeyError, TypeError):
         return Path.home() / "Documents/Grabbit"
 
@@ -39,6 +39,18 @@ def post(url):
         m = re.fullmatch(r"/(\w+|i/web)/status/(\d+)(?:/(?:photo|video)/\d+)?/?", u.path)
         if m:
             return "X_" + m[2], f"https://x.com/{m[1]}/status/{m[2]}"
+    if host == "behance.net":
+        m = re.fullmatch(r"/gallery/(\d+)(?:/[^/]*)?/?", u.path)
+        if m:
+            return "Behance_" + m[1], "https://www.behance.net/gallery/" + m[1]
+    if re.fullmatch(r"(?:[a-z]{2}\.)?pinterest\.[a-z.]{2,6}", host):
+        m = re.fullmatch(r"/pin/(\d+)/?", u.path)
+        if m:
+            return "Pinterest_" + m[1], "https://www.pinterest.com/pin/" + m[1] + "/"
+    if host == "pin.it":
+        m = re.fullmatch(r"/([\w-]+)/?", u.path)
+        if m:
+            return "Pinterest_" + m[1], "https://pin.it/" + m[1]
     if host in ("vimeo.com", "player.vimeo.com"):
         m = re.fullmatch(r"/(?:video/|channels/[\w-]+/|groups/[\w-]+/videos/|album/\d+/video/|ondemand/[\w-]+/)?(\d{6,})(?:/([0-9a-f]{8,}))?/?", u.path)
         if m:
@@ -67,7 +79,7 @@ def publish(path, dest, url=None):
     if url:
         subprocess.run(["/usr/bin/xattr", "-wx", "com.apple.metadata:kMDItemWhereFroms",
                         plistlib.dumps([url], fmt=plistlib.FMT_BINARY).hex(), str(path)])
-    # Finder sorterer på endringsdato. Nedlasterne kan ha beholdt datoen fra serveren.
+    # Finder sorts by modification date. Downloaders may have kept the server's date.
     os.utime(path, None)
     try:
         os.link(path, dest)
@@ -76,16 +88,16 @@ def publish(path, dest, url=None):
 
 
 def missing(key, source):
-    return "Nedlasting feilet."
+    return "Download failed."
 
 
 def save(url):
     try:
         parsed = post(url)
     except ValueError:
-        return "Ugyldig lenke."
+        return "Invalid link."
     if not parsed:
-        return "Ukjent lenke. Kopier fra selve innlegget."
+        return "Unknown link. Copy it from the post itself."
     key, source = parsed
     try:
         result = download(key, source)
@@ -98,7 +110,7 @@ IDLE_SECONDS = 15
 
 
 def run_download(cmd, tmp, deadline):
-    # Begge metodene deler frist. Følg også delfiler og sammenslåing av lyd og video.
+    # Both methods share a deadline. Also watch partial files and audio/video merging.
     if time.monotonic() >= deadline:
         raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS)
     sizes = {}
@@ -111,7 +123,7 @@ def run_download(cmd, tmp, deadline):
                         try:
                             stat = os.stat(os.path.join(folder, name))
                         except FileNotFoundError:
-                            continue  # Nedlasteren kan ha flyttet en ferdig delfil.
+                            continue  # The downloader may have moved a finished part file.
                         if stat.st_size > sizes.get(stat.st_ino, 0):
                             sizes[stat.st_ino] = stat.st_size
                             deadline = time.monotonic() + IDLE_SECONDS
@@ -133,7 +145,7 @@ def run_download(cmd, tmp, deadline):
 
 
 def fingerprint(path):
-    # Sammenlign dekodede piksler og uendrede lydpakker, uavhengig av container.
+    # Compare decoded pixels and unchanged audio packets, regardless of container.
     return subprocess.check_output([
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-noautorotate", "-i", str(path),
         "-map", "0:v:0", "-map", "0:a?", "-c:a", "copy", "-fps_mode", "passthrough",
@@ -157,13 +169,13 @@ def lossless_copy(path, target):
         "-enc_time_base:v", "demux", "-c:a", "copy", "-movflags", "+faststart", str(target)
     ], check=True)
     if fingerprint(path) != fingerprint(target):
-        raise OSError("Bilde eller lyd avviker fra originalen")
+        raise OSError("Picture or audio differs from the original")
 
 
 def download(key, source):
     if any(p.is_file() and p.suffix.lower() in MEDIA and p.stat().st_size
            for p in ROOT.glob("????-??-??_" + key + "_*.*")):
-        return f"Finnes allerede i {ROOT.name}"
+        return f"Already in {ROOT.name}"
     with tempfile.TemporaryDirectory(dir=ROOT, prefix=".stil-") as tmp:
         gallery_dl = next((p for p in (Path.home() / ".local/bin/gallery-dl", Path("/opt/homebrew/bin/gallery-dl"))
                            if p.exists()), Path("gallery-dl"))
@@ -180,10 +192,10 @@ def download(key, source):
         elif key.startswith(("Reddit", "YT_", "VM_")):
             commands.reverse()
             if key.startswith("YT_"):
-                # H.264 opptil 1080p åpnes i Premiere uten konvertering.
+                # H.264 up to 1080p opens in Premiere without conversion.
                 video[1:1] = ["-S", "vcodec:h264,res,acodec:m4a"]
         if key.startswith("VM_"):
-            # Vimeo-siden krever pålogging. Spilleren fungerer med Vimeo som referanse.
+            # The Vimeo page requires login. The embedded player works with Vimeo as referer.
             vid, _, code = source.removeprefix("https://vimeo.com/").partition("/")
             video[-1] = "https://player.vimeo.com/video/" + vid + ("?h=" + code if code else "")
             video[1:1] = ["--referer", "https://vimeo.com/"]
@@ -191,7 +203,9 @@ def download(key, source):
         for cmd, sub in commands:
             try:
                 code, deadline = run_download(cmd, tmp, deadline)
-                if code:
+                # gallery-dl exits non-zero when one file of many fails. Keep what arrived.
+                # Other tools can leave partial intermediate files, so they must succeed.
+                if code and sub != "g":
                     continue
             except subprocess.TimeoutExpired:
                 break
@@ -213,7 +227,7 @@ def download(key, source):
                     ready.append((p, ROOT / (stem + p.suffix.lower())))
                 for path, dest in ready:
                     publish(path, dest, source)
-                return f"Lagret {len(files)} i {ROOT.name}"
+                return f"Saved {len(files)} to {ROOT.name}"
     return missing(key, source)
 
 
@@ -221,16 +235,16 @@ def main(mode, data):
     ROOT.mkdir(exist_ok=True)
     if mode == "png":
         key = hashlib.sha256(data).hexdigest()[:20]
-        if any(ROOT.glob("*_Bilde_" + key + ".png")):
-            return f"Finnes allerede i {ROOT.name}"
+        if any(ROOT.glob("*_Image_" + key + ".png")):
+            return f"Already in {ROOT.name}"
         with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".bilde-") as f:
             f.write(data)
             f.flush()
-            publish(f.name, ROOT / f"{DAY}_Bilde_{key}.png")
-        return f"Lagret bilde i {ROOT.name}"
+            publish(f.name, ROOT / f"{DAY}_Image_{key}.png")
+        return f"Saved image to {ROOT.name}"
     urls = re.findall(r'https://[^\s<>"]+', data.decode())
     if len(urls) != 1:
-        return "Kopier én innleggslenke om gangen"
+        return "Copy one post link at a time"
     return save(urls[0].rstrip(".,)"))
 
 
