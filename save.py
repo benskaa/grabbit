@@ -12,6 +12,7 @@ Sites are described by the JSON files in sites/. See docs/adding-a-site.md.
 """
 import datetime
 import hashlib
+import html
 import ipaddress
 import json
 import os
@@ -25,7 +26,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = Path.home() / "Library/Application Support/Grabbit"
@@ -208,6 +209,7 @@ def generic(url, content_type=None):
         "key": "Web_" + hashlib.sha256(bare.encode()).hexdigest()[:16],
         "source": page or link,  # Saved as where the file came from.
         "media": link,
+        "larger": larger(link),
         "referer": page,
         "video_url": link,
         "methods": {"image": ["file"], "video": ["file", "video"]}.get(kind, ["video"]),
@@ -230,12 +232,49 @@ def content_type(url, referer=None):
     return ""
 
 
+def larger(link):
+    """Bigger versions of a picture link that image hosts are known to keep, best first.
+    Pinterest serves thumbnails like /474x/…; the same path under /originals/ is the full picture."""
+    u = urlsplit(link)
+    if u.hostname == "i.pinimg.com":
+        m = re.match(r"/(?:\d+x\d*|\d+x)/(.+)$", u.path)
+        if m:
+            return [f"https://i.pinimg.com/originals/{m[1]}"]
+    return []
+
+
+# A page's own picture, for links that lead to a page about a picture rather than to the file,
+# like Wikimedia's File: pages. Most sites name it for link previews.
+PAGE_PICTURE = re.compile(
+    r"""<meta[^>]+(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image)["'][^>]*?content=["']([^"']+)"""
+    r"""|<meta[^>]+content=["']([^"']+)["'][^>]*?(?:property|name)=["'](?:og:image|twitter:image)["']""", re.I)
+
+
+def page_picture(path, base):
+    """The https picture a downloaded web page names for previews, or None."""
+    try:
+        text = Path(path).read_bytes()[:500_000].decode(errors="replace")
+    except OSError:
+        return None
+    m = PAGE_PICTURE.search(text)
+    if not m:
+        return None
+    found = urljoin(base, html.unescape(m[1] or m[2]))
+    u = urlsplit(found)
+    return found if u.scheme == "https" and u.hostname and not is_local(u.hostname) else None
+
+
 def generic_post(url):
     """generic(), asking the server what the link is when its name doesn't say."""
     post = generic(url)
     if post and post["methods"] == ["video"]:
         post = generic(url, content_type(post["media"], post["referer"]))
     return post
+
+
+def media_file(path):
+    kind = subprocess.check_output(["file", "-b", "--mime-type", str(path)]).decode().strip()
+    return kind in EXTENSIONS
 
 
 def name_by_type(folder):
@@ -433,6 +472,11 @@ def cookie_args(config):
     return ["--cookies-from-browser", browser] if browser in COOKIE_BROWSERS else []
 
 
+def file_command(link, referer, target):
+    return (["/usr/bin/curl", "-q", "-fsSL", "--max-filesize", "2G", "-A", USER_AGENT]
+            + WEB_ONLY + (["-e", referer] if referer else []) + ["-o", str(target), link])
+
+
 def build_commands(post, tmp, config):
     """The downloaders to try, in order. Returns (commands, tools that are missing)."""
     download = post["site"].get("download", {})
@@ -445,10 +489,9 @@ def build_commands(post, tmp, config):
         elif method == "file":
             # Any other site: one picture or video file. Named by what it is once it has arrived.
             target = Path(tmp) / "f" / "download"
-            target.parent.mkdir()
-            commands.append((["/usr/bin/curl", "-q", "-fsSL", "--max-filesize", "2G", "-A", USER_AGENT]
-                             + WEB_ONLY + (["-e", post["referer"]] if post.get("referer") else [])
-                             + ["-o", str(target), post["media"]], "f"))
+            target.parent.mkdir(exist_ok=True)
+            for link in post.get("larger", []) + [post["media"]]:
+                commands.append((file_command(link, post.get("referer"), target), "f"))
         elif method == "gallery":
             base = gallery_command()
             if base is None:
@@ -496,7 +539,17 @@ def download(post):
             except OSError:
                 continue
             if sub == "f":
+                found = Path(tmp) / sub / "download"
+                picture = found.exists() and not media_file(found) and page_picture(found, cmd[-1])
                 name_by_type(Path(tmp) / sub)
+                if picture:
+                    # The link led to a page about the picture. Fetch the picture that page names.
+                    try:
+                        code, deadline, err = run_download(file_command(picture, cmd[-1], found), tmp, deadline)
+                        errors.append(err)
+                        name_by_type(Path(tmp) / sub)
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass
             files = sorted(p for p in (Path(tmp) / sub).glob("*") if p.is_file()
                            and p.suffix.lower() in MEDIA and p.stat().st_size > 0)
             if sub == "img" and files and not subprocess.check_output(

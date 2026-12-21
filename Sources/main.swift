@@ -58,9 +58,11 @@ func linkData(_ clip: NSPasteboard) -> Data? {
 }
 
 /// Runs save.py. Calls back on the main queue with its JSON answer, or nil if it could not run.
-func runEngine(_ mode: String, input: Data = Data(), timeout: TimeInterval = 600,
+/// Tool updates run on their own queue, so a slow update never holds up a download.
+let updater = DispatchQueue(label: "grabbit-update")
+func runEngine(_ mode: String, input: Data = Data(), timeout: TimeInterval = 600, on queue: DispatchQueue = worker,
                done: @escaping ([String: Any]?) -> Void) {
-    worker.async {
+    queue.async {
         let process = Process(), stdin = Pipe(), stdout = Pipe()
         process.executableURL = URL(fileURLWithPath: Runtime.python)
         process.arguments = ["-I", resources + "/save.py", mode]
@@ -166,8 +168,8 @@ class Actions: NSObject {
             DispatchQueue.main.async {
                 self.capturing = false
                 guard let link = result else {
-                    show(failed ? "Aside isn't answering. Is it running?" : "Nothing to save here. Point at a post, or open one.",
-                         failed ? "Aside?" : "Point at a post")
+                    show(failed ? Quips.say("noAnswer", "Aside isn't answering. Is it running?")
+                                : Quips.say("nothing", "Point right at the picture or video."), "💨")
                     NSSound.beep()
                     return
                 }
@@ -189,13 +191,13 @@ class Actions: NSObject {
             case .link(let link):
                 self.enqueue(Data(link.utf8), mode: "url", link: link)
             case .nothing:
-                show("Nothing to save here. Point at a post, or open one.", "Point at a post")
+                show(Quips.say("nothing", "Point right at the picture or video."), "💨")
                 NSSound.beep()
             case .unreadable:
-                show("\(name) doesn't let extensions read this page.", "!")
+                show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), "💨")
                 NSSound.beep()
             case .noAnswer:
-                show("Grabbit can't see \(name) yet. Choose Set up browser extension in the menu.", "Set up")
+                show(Quips.say("noAnswer", "Choose Set up browser extension in the menu."), "Set up")
                 NSSound.beep()
             }
         }
@@ -227,27 +229,32 @@ class Actions: NSObject {
     func enqueue(_ data: Data, mode: String, link: String?) {
         pending += 1
         show("Saving …", "")
-        runEngine(mode, input: data) { answer in
+        // save.py stops a download itself after 15 seconds without progress, so a long limit here
+        // only catches a stuck engine. Big files that keep coming in may take their time.
+        runEngine(mode, input: data, timeout: 3 * 3600) { answer in
             pending -= 1
             guard let answer else {
                 let message = Runtime.hasPython
                     ? "Grabbit couldn't run. Try quitting and opening it again."
                     : "Python 3 is missing. Run xcode-select --install in Terminal."
-                show(message, "!")
-                Notifier.shared.failed(message, link: link)
+                let joke = Quips.line("crash")
+                show([joke, message].compactMap { $0 }.joined(separator: " "), "💨")
+                Notifier.shared.failed(message, link: link, title: joke)
                 NSSound.beep()
                 return
             }
             let ok = answer["ok"] as? Bool ?? false
             let message = answer["message"] as? String ?? "Done"
             let files = answer["files"] as? [String] ?? []
-            show(message, ok ? "✓" : "!")
+            let reason = answer["reason"] as? String ?? (message.hasPrefix("Already in") ? "already" : nil)
+            let joke = (ok && reason != "already") ? nil : Quips.line(ok ? reason : reason ?? "failed")
+            show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? "🥕" : "💨")
             if ok {
                 lastSaved = files
                 showLastItem.isEnabled = !files.isEmpty
-                Notifier.shared.saved(message, files: files)
+                Notifier.shared.saved(message, files: files, title: joke)
             } else {
-                Notifier.shared.failed(message, link: link)
+                Notifier.shared.failed(message, link: link, title: joke)
                 NSSound.beep()
             }
         }
@@ -288,7 +295,7 @@ settings.onChange = { statusLine.title = idleTitle() }
 settings.runDoctor = { done in runEngine("doctor", timeout: 60) { done(($0?["checks"] as? [[String: Any]]) ?? []) } }
 settings.onUpdateTools = { done in
     show("Updating download tools …", "↻")
-    runEngine("update", timeout: 600) { answer in
+    runEngine("update", timeout: 600, on: updater) { answer in
         let message = answer?["message"] as? String ?? "Could not update the tools."
         show(message, (answer?["ok"] as? Bool ?? false) ? "✓" : "!")
         done()
@@ -318,7 +325,7 @@ func updateIfStale() {
     let stamp = Config.supportFolder.appendingPathComponent("last-update")
     let age = (try? FileManager.default.attributesOfItem(atPath: stamp.path)[.modificationDate] as? Date)
         .flatMap { $0 }.map { Date().timeIntervalSince($0) } ?? .infinity
-    if age > 7 * 24 * 3600 { runEngine("update", timeout: 600) { _ in } }
+    if age > 7 * 24 * 3600 { runEngine("update", timeout: 600, on: updater) { _ in } }
 }
 DispatchQueue.main.asyncAfter(deadline: .now() + 30) { updateIfStale() }
 Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { _ in updateIfStale() }

@@ -17,14 +17,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    func saved(_ message: String, files: [String]) {
-        post(title: "Saved", body: message, category: "saved", info: ["files": files])
+    func saved(_ message: String, files: [String], title: String? = nil) {
+        post(title: title ?? "Grabbed", body: message, category: "saved", info: ["files": files])
     }
 
-    func failed(_ message: String, link: String?) {
+    /// title is the rabbit's joke, if there is one. The body always says plainly what happened.
+    func failed(_ message: String, link: String?, title: String? = nil) {
         var info: [String: Any] = [:]
         if let link { info["link"] = link }
-        post(title: "Couldn't save", body: message, category: "failed", info: info)
+        post(title: title ?? "No luck this time", body: message, category: "failed", info: info)
     }
 
     private func post(title: String, body: String, category: String, info: [String: Any]) {

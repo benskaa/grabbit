@@ -2,7 +2,9 @@
 import importlib.util
 import json
 import re
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -515,3 +517,35 @@ class Stopping(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 __import__("os").kill(child, 0)
             self.assertEqual(list(folder.iterdir()), [])
+
+
+class Pictures(unittest.TestCase):
+    def test_pinterest_thumbnail_tries_the_original_first(self):
+        self.assertEqual(save.larger("https://i.pinimg.com/474x/65/78/d8/abc.jpg"),
+                         ["https://i.pinimg.com/originals/65/78/d8/abc.jpg"])
+        self.assertEqual(save.larger("https://i.pinimg.com/236x/aa/bb/cc/abc.jpg"),
+                         ["https://i.pinimg.com/originals/aa/bb/cc/abc.jpg"])
+        self.assertEqual(save.larger("https://example.com/474x/abc.jpg"), [])
+        post = save.generic("https://i.pinimg.com/474x/65/78/d8/abc.jpg")
+        with tempfile.TemporaryDirectory() as tmp:
+            commands, _ = save.build_commands(post, tmp, {})
+        self.assertEqual([c[-1] for c, _ in commands],
+                         ["https://i.pinimg.com/originals/65/78/d8/abc.jpg",
+                          "https://i.pinimg.com/474x/65/78/d8/abc.jpg"])
+
+    def test_page_about_a_picture_gives_its_picture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "download"
+            page.write_text('<html><head><meta property="og:image" content="/img/full.jpg?a=1&amp;b=2">')
+            with mock.patch.object(save, "is_local", return_value=False):
+                self.assertEqual(save.page_picture(page, "https://commons.wikimedia.org/wiki/File:X.jpg"),
+                                 "https://commons.wikimedia.org/img/full.jpg?a=1&b=2")
+            page.write_text('<meta content="https://cdn.example.com/p.png" name="twitter:image">')
+            with mock.patch.object(save, "is_local", return_value=False):
+                self.assertEqual(save.page_picture(page, "https://example.com/"), "https://cdn.example.com/p.png")
+            page.write_text('<meta property="og:image" content="http://insecure.example.com/p.png">')
+            self.assertIsNone(save.page_picture(page, "https://example.com/"))
+            page.write_text('<meta property="og:image" content="https://192.168.1.1/p.png">')
+            self.assertIsNone(save.page_picture(page, "https://example.com/"))
+            page.write_text("<p>no picture</p>")
+            self.assertIsNone(save.page_picture(page, "https://example.com/"))
