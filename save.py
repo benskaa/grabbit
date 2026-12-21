@@ -506,7 +506,7 @@ FAILURES = [
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
      "ffmpeg is missing. Install it with: brew install ffmpeg"),
     ("check", r"asked for a browser check",
-     "The site wants a browser check. Open it in your browser, pick that browser under Use login in Grabbit's settings, and try again."),
+     "The site wants a browser check. Open it in your browser, pick that browser under Logged in with in Grabbit's settings, and try again."),
     ("nomedia", r"Found no pictures or videos", "This post has no pictures or videos to save."),
     ("cookies", r"cookies database|failed to decrypt|keyring|could not copy .*cookie",
      "Grabbit couldn't read your login from the browser. Try again and click Always Allow, or pick another browser in Settings."),
