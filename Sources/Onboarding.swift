@@ -137,17 +137,16 @@ final class Onboarding: NSObject, NSWindowDelegate {
 
     private func welcome() {
         body.addArrangedSubview(image(NSApp.applicationIconImage, size: 112))
-        body.addArrangedSubview(title("Grab it before it's gone"))
+        body.addArrangedSubview(title("Save pictures and videos"))
         body.addArrangedSubview(text(
-            "Point at a post, image or video in your browser and press one shortcut. " +
-            "Grabbit saves the original file to a folder on your Mac. " +
-            "It works on Instagram, Pinterest, Behance, YouTube, Vimeo and most other sites."))
+            "Copy a link or picture, click the rabbit in the menu bar at the top of your screen, " +
+            "then choose Save from Clipboard. You can also set up a keyboard shortcut for your browser."))
     }
 
     private func folder() {
         body.addArrangedSubview(symbol("folder"))
-        body.addArrangedSubview(title("Where should it go?"))
-        body.addArrangedSubview(text("Everything you grab lands here. You can change it later in Settings."))
+        body.addArrangedSubview(title("Where should Grabbit save files?"))
+        body.addArrangedSubview(text("Click Continue to use this folder. If your Mac asks for permission to save here, click Allow."))
         refreshFolder()
         body.addArrangedSubview(folderLabel)
         body.addArrangedSubview(NSButton(title: "Choose another folder …", target: self, action: #selector(chooseFolder)))
@@ -155,12 +154,11 @@ final class Onboarding: NSObject, NSWindowDelegate {
 
     private func browser() {
         body.addArrangedSubview(symbol("safari"))
-        body.addArrangedSubview(title("Connect your browser"))
+        body.addArrangedSubview(title("Browser shortcut"))
         body.addArrangedSubview(text(
-            "Chrome, Arc, Brave, Edge, Vivaldi and Firefox need a small extension so Grabbit can see " +
-            "what's under the pointer. It takes a minute. Safari works without it, " +
-            "but then Grabbit saves the page in front instead of what you point at."))
-        body.addArrangedSubview(NSButton(title: "Show me how …", target: self, action: #selector(setupBrowser)))
+            "In Safari, open a post or video and use the shortcut to save it. No setup needed. " +
+            "For Chrome, Arc, Brave, Edge, Vivaldi or Firefox, add the extension to save what you point at."))
+        body.addArrangedSubview(NSButton(title: "Set up extension …", target: self, action: #selector(setupBrowser)))
         body.addArrangedSubview(browserStatus)
         checkBrowsers()
         // Notice when the extension connects while the user installs it.
@@ -168,14 +166,16 @@ final class Onboarding: NSObject, NSWindowDelegate {
     }
 
     private func shortcut() {
-        let keys = NSTextField(labelWithString: Config.shared.shortcut.display)
+        let shortcut = Config.shared.shortcut.display
+        let keys = NSTextField(labelWithString: shortcut)
         keys.font = .systemFont(ofSize: 44, weight: .medium)
         keys.alignment = .center
         body.addArrangedSubview(keys)
-        body.addArrangedSubview(title("That's the whole trick"))
+        body.addArrangedSubview(title("Try your first grab"))
         body.addArrangedSubview(text(
-            "Hover over what you want and press \(Config.shared.shortcut.display). " +
-            "Grabbit lives in the menu bar, where you also find Settings and your last download."))
+            "Open a video in Safari and press \(shortcut == Shortcut.standard.display ? "Control-Option-S" : shortcut), " +
+            "or copy its link and choose Save from Clipboard. Click the rabbit and choose Recent to find your file. " +
+            "Allow notifications if you want to know when it’s saved."))
         body.addArrangedSubview(loginCheck)
     }
 
@@ -188,10 +188,10 @@ final class Onboarding: NSObject, NSWindowDelegate {
         BrowserBridge.connectedBrowsers { [weak self] names in
             guard let self else { return }
             if names.isEmpty {
-                self.browserStatus.stringValue = "Not connected yet. You can also do this later from the menu."
+                self.browserStatus.stringValue = "Click Continue to skip. You can set this up in Settings."
                 self.browserStatus.textColor = .secondaryLabelColor
             } else {
-                self.browserStatus.stringValue = "✓ Connected in " + names.joined(separator: ", ")
+                self.browserStatus.stringValue = "Connected in " + names.joined(separator: ", ")
                 self.browserStatus.textColor = .systemGreen
             }
         }
@@ -216,8 +216,8 @@ final class Onboarding: NSObject, NSWindowDelegate {
             return
         }
         if loginCheck.state == .on, SMAppService.mainApp.status != .enabled {
-            // Fails when the app isn't in Applications. The setting is still in Settings.
-            try? SMAppService.mainApp.register()
+            do { try SMAppService.mainApp.register() }
+            catch { SettingsWindow.showLoginHelp() }
         }
         window?.close()
     }

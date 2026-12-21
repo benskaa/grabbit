@@ -1,0 +1,78 @@
+"""The DMG must not rely on the build machine's download tools."""
+import importlib.util
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("save", ROOT / "save.py")
+save = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(save)
+
+
+class Bundle(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.app = self.root / "My App"
+        self.support = self.root / "support"
+        for package in ("yt_dlp", "gallery_dl", "yt_dlp_ejs/yt/solver"):
+            (self.app / "vendor" / package).mkdir(parents=True)
+        for script in ("core.min.js", "lib.min.js"):
+            (self.app / "vendor/yt_dlp_ejs/yt/solver" / script).write_text("test")
+        (self.app / "bin").mkdir()
+        for name in ("ffmpeg", "qjs"):
+            path = self.app / "bin" / name
+            path.touch(mode=0o755)
+        patch = mock.patch.multiple(save, HERE=self.app, SUPPORT=self.support, BUNDLED=True, ROOT=self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.post = save.parse("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+
+    def test_local_runtime_with_bundled_and_updated_downloader(self):
+        for folder in (self.app, self.support):
+            (folder / "vendor/yt_dlp").mkdir(parents=True, exist_ok=True)
+            commands, missing = save.build_commands(self.post, str(self.root), {})
+            self.assertFalse(missing)
+            cmd = commands[0][0]
+            self.assertIn(str(folder / "vendor"), cmd)
+            i = cmd.index("--no-js-runtimes")
+            self.assertEqual(cmd[i+1:i+3], ["--js-runtimes", "quickjs:" + str(self.app / "bin/qjs")])
+            self.assertNotIn("--cookies-from-browser", cmd)
+
+    def test_missing_package_never_falls_back_to_system_tool(self):
+        (self.app / "vendor/yt_dlp").rmdir()
+        with mock.patch.object(save.shutil, "which", return_value="/usr/local/bin/yt-dlp"):
+            self.assertIsNone(save.ytdlp_command())
+            self.assertEqual(save.download(self.post)["message"], save.REINSTALL)
+            self.assertEqual(save.update()["message"], save.REINSTALL)
+
+    def test_missing_runtime_or_solver_fails_before_download(self):
+        for relative in ("bin/qjs", "vendor/yt_dlp_ejs/yt/solver/core.min.js", "bin/ffmpeg"):
+            with self.subTest(relative=relative), mock.patch.object(save, "run_download") as run:
+                path = self.app / relative
+                path.rename(path.with_suffix(".removed"))
+                self.assertEqual(save.download(self.post)["message"], save.REINSTALL)
+                run.assert_not_called()
+                path.with_suffix(".removed").rename(path)
+
+    def test_doctor_needs_no_aside(self):
+        with mock.patch.object(save, "version_of", return_value="1"):
+            checks = save.doctor()["checks"]
+        self.assertEqual({c["name"] for c in checks}, {"Python", "yt-dlp", "gallery-dl", "ffmpeg", "QuickJS-ng"})
+        self.assertTrue(all(c["ok"] for c in checks))
+
+    def test_youtube_has_extra_startup_time(self):
+        with mock.patch.object(save, "run_download", return_value=(1, 0, "")) as run:
+            start = time.monotonic()
+            save.download(self.post)
+        self.assertGreater(run.call_args.args[2], start + save.IDLE_SECONDS)
+
+    def test_errors_offer_a_reinstall(self):
+        for errors, missing in [(["ffmpeg not found"], []), ([], ["yt-dlp"]), (["No module named gallery_dl"], [])]:
+            message = save.explain(errors, missing)[1]
+            self.assertIn("Download Grabbit again", message)
+            self.assertNotRegex(message, "brew|Terminal|xcode-select|ffmpeg|yt-dlp|gallery")

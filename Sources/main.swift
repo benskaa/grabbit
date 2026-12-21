@@ -13,6 +13,22 @@ signal(SIGPIPE, SIG_IGN)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+
+// Set up browser helpers and login only from a location that survives ejecting the DMG.
+let location = Bundle.main.bundleURL
+let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+let readOnly = (try? location.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
+if Runtime.bundled && (readOnly || location.pathComponents.contains("AppTranslocation")
+    || downloads.map({ location.path.hasPrefix($0.path + "/") }) == true) {
+    let alert = NSAlert()
+    alert.messageText = "Move Grabbit to Applications first"
+    alert.informativeText = "Quit Grabbit, drag it to Applications in Finder, then open it from there. This keeps your browser connected."
+    alert.addButton(withTitle: "Quit Grabbit")
+    app.activate(ignoringOtherApps: true)
+    alert.runModal()
+    exit(0)
+}
+
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 let menu = NSMenu()
 item.menu = menu
@@ -88,7 +104,8 @@ let updater = DispatchQueue(label: "grabbit-update")
 func runEngine(_ mode: String, input: Data = Data(), timeout: TimeInterval = 600, on queue: DispatchQueue = worker,
                job: EngineJob? = nil, progress: ((EngineProgress) -> Void)? = nil,
                done: @escaping ([String: Any]?) -> Void) {
-    runScript(python: Runtime.python, script: resources + "/save.py", mode, input: input, timeout: timeout,
+    guard let python = Runtime.python else { done(nil); return }
+    runScript(python: python, script: resources + "/save.py", mode, input: input, timeout: timeout,
               on: queue, job: job, progress: progress, done: done)
 }
 
@@ -132,7 +149,7 @@ class Actions: NSObject {
             return
         }
         guard FileManager.default.isExecutableFile(atPath: asideCLI.path), let script = captureScript() else {
-            show("Aside's command-line tool is missing. Copy the link and choose Save from Clipboard", "Aside?")
+            show("Grabbit can’t connect to Aside. Copy the link and choose Save from Clipboard.", "Aside?")
             NSSound.beep()
             return
         }
@@ -195,7 +212,10 @@ class Actions: NSObject {
                 show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), "!")
                 NSSound.beep()
             case .noAnswer:
-                show(Quips.say("noAnswer", "Open Settings and click Set up next to Browser."), "Set up")
+                let help = BrowserBridge.browser(bundleID)?.family == .safari
+                    ? "Allow Grabbit to read Safari in System Settings → Privacy & Security → Automation, or use Save from Clipboard."
+                    : "Open Grabbit Settings and click Set up next to Browser, or use Save from Clipboard."
+                show(Quips.say("noAnswer", help), "Set up")
                 NSSound.beep()
             }
         }
@@ -276,7 +296,7 @@ class Actions: NSObject {
         jobs.append(job)
         updateCancelItem()
         show("Saving …", "")
-        // save.py stops a download itself after 15 seconds without progress, so a long limit here
+        // save.py stops a stalled download itself, so a long limit here
         // only catches a stuck engine. Big files that keep coming in may take their time.
         runEngine(mode, input: data, timeout: 3 * 3600, job: job, progress: { event in
             // Only the running download, and not after it finished or was cancelled.
@@ -298,9 +318,7 @@ class Actions: NSObject {
                 return
             }
             guard let answer else {
-                let message = Runtime.hasPython
-                    ? "Grabbit couldn't run. Try quitting and opening it again."
-                    : "Python 3 is missing. Run xcode-select --install in Terminal."
+                let message = Runtime.bundled ? Runtime.reinstall : "Grabbit couldn't run. Try reopening it."
                 let joke = Quips.line("crash")
                 show([joke, message].compactMap { $0 }.joined(separator: " "), "!")
                 Notifier.shared.failed(message, link: link, title: joke)
@@ -385,7 +403,7 @@ settings.runDoctor = { done in runEngine("doctor", timeout: 60) { done(($0?["che
 settings.onUpdateTools = { done in
     show("Updating download tools …", "↻")
     runEngine("update", timeout: 600, on: updater) { answer in
-        let message = answer?["message"] as? String ?? "Could not update the tools."
+        let message = answer?["message"] as? String ?? Runtime.reinstall
         show(message, (answer?["ok"] as? Bool ?? false) ? "✓" : "!")
         done()
     }
@@ -405,7 +423,6 @@ if getxattr(Bundle.main.bundlePath, "com.apple.quarantine", nil, 0, 0, 0) >= 0 {
         clear.waitUntilExit()
     }
 }
-Notifier.shared.setup()
 DispatchQueue.main.async {
     updateItem.target = Updater.shared
     settings.appUpdateButton.target = Updater.shared
@@ -431,9 +448,14 @@ if registered != noErr {
 }
 
 // First launch: a short welcome that picks the folder and connects the browser.
-Onboarding.shared.onFinish = { statusLine.title = updateProgress ?? idleTitle() }
+Onboarding.shared.onFinish = {
+    statusLine.title = updateProgress ?? idleTitle()
+    Notifier.shared.setup()
+}
 if !Config.shared.setupDone || Config.shared.folder == nil {
     DispatchQueue.main.async { Onboarding.shared.show() }
+} else {
+    Notifier.shared.setup()
 }
 
 // Keep the download tools fresh. Sites change often, and so do the downloaders.

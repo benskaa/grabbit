@@ -17,17 +17,12 @@ What was grabbed gets a thin outline in the page for half a second. While a vide
 
 ## Install
 
-**From a DMG** (when a release is available): download the one for your Mac (*Apple silicon* or *Intel*), open it and drag Grabbit to Applications. Everything Grabbit needs is inside. Nothing else to install.
+1. [Download Grabbit](https://github.com/wiltrus/grabbit/releases/latest) for **Apple silicon** or **Intel**. Check Apple menu → About This Mac. Choose Apple silicon if you see an Apple M-series chip.
+2. Open the DMG, drag Grabbit onto **Applications**, then open Grabbit from Applications in Finder.
+3. If macOS says it can’t verify Grabbit, click **Done**. If you trust the download, go to System Settings → Privacy & Security, click **Open Anyway** next to Grabbit and confirm.
+4. Choose a folder. You can skip browser setup. Everything you need to save a copied link or picture comes with the app.
 
-Grabbit isn't signed by Apple, so macOS blocks the first launch. Click **Done**, then go to System Settings → Privacy & Security and click **Open Anyway** next to Grabbit. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/Grabbit.app` once. The DMG has the same steps in *How to open Grabbit.txt*.
-
-**From source:**
-```
-git clone https://github.com/wiltrus/grabbit.git
-cd grabbit
-./install.sh
-```
-This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts it in `~/Applications`. It needs Xcode's command-line tools (`xcode-select --install`). Run it again to update. Your settings are kept.
+**Try it now.** Copy a picture or a public video link. Click the rabbit in the menu bar at the top of the screen and choose **Save from Clipboard**. If asked, allow access to your chosen folder. Click the rabbit again and choose **Recent** to find your file.
 
 ## Updating
 
@@ -38,9 +33,9 @@ Grabbit checks GitHub daily. Click the notification to update and restart, or ch
 | Browser | What Grabbit saves | Setup |
 |---|---|---|
 | Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Settings …** → **Set up …** |
-| Firefox (also Developer Edition, Nightly) | The post under the pointer | Menu-bar icon → **Settings …** → **Set up …** → **Firefox**. The add-on isn't signed by Mozilla yet, so release Firefox only loads it as a temporary add-on, which is gone after a restart. Developer Edition and Nightly can install it for good with `xpinstall.signatures.required` set to `false`. Without the add-on Grabbit can't see Firefox at all |
+| Firefox | The post under the pointer | Menu-bar icon → **Settings …** → **Set up …** → **Firefox**. Repeat after each Firefox restart. Without the extension, copy the link and use **Save from Clipboard**. |
 | Safari | The page in front | None. macOS asks once if Grabbit may read Safari's address |
-| Aside | The post under the pointer | None. Needs Aside's command-line tool |
+| Aside | The post under the pointer | If the shortcut doesn’t work, copy the link and use **Save from Clipboard** |
 | Any other app | A copied link or image | Menu-bar icon → **Save from Clipboard** |
 
 The extension only talks to the Grabbit app on your Mac. It reads the page when you press the shortcut, never otherwise, and sends nothing anywhere else.
@@ -52,25 +47,35 @@ Menu-bar icon → **Settings …**
 - **File names:** *Date, site and post* (`2026-12-21_Instagram_C0ffee_01.jpg`), or with the account when the site tells it (`2026-12-21_@natgeo_Instagram_C0ffee_01.jpg`, or the account first). Grabbit knows a post it already has under any of them.
 - **Video quality:** *Compatible* is H.264 up to 1080p. *Best available* can be VP9 or AV1 in 4K.
 - **Browser:** shows where the extension is connected.
-- **Use login:** for posts that need you to be logged in, like private Instagram accounts. Pick the browser you're logged in with, and Grabbit borrows its cookies while downloading. Off by default. macOS may ask once for access to that browser's Keychain item. The cookies stay on your Mac.
+- **Use login:** for posts that need you to be logged in, like private Instagram accounts. Pick the browser you're logged in with, and Grabbit borrows its cookies while downloading. Off by default. macOS may ask once for access to that browser's Keychain item. Leave it off for public posts.
 - **Notifications:** one when a download finishes or fails. A failed one says why.
 - **Start at login.**
-- **Download tools:** shows the versions of yt-dlp, gallery-dl and ffmpeg. Sites change often, so Grabbit updates yt-dlp and gallery-dl once a week by itself. **Update download tools** does it now.
+- **Download tools:** shows whether Grabbit is ready to save. Grabbit checks for download fixes once a week. **Update download tools** does it now.
 
 ## Limits
 - DRM-protected video can't be downloaded.
-- On sites without special handling, video that streams in pieces is handed to yt-dlp's generic extractor with the page. That works on many sites, not all. Pictures drawn on a canvas can't be saved.
-- Safari and other browsers without the extension save the page in front, not the post under the pointer.
-- YouTube works without extra software. For the most formats, install [Deno](https://deno.com) (`brew install deno`), which yt-dlp uses when it finds it.
+- Some sites stream video in pieces that Grabbit can’t save. Pictures drawn on a canvas can't be saved.
+- In Safari or a supported Chromium browser without the extension, open the post itself before pressing the shortcut.
 
 ## Responsible use
 Grabbit is for collecting references you're allowed to keep. Respect copyright and each site's terms. Don't republish other people's work without permission. You are responsible for what you download.
 
 ## Development
+
+**From source:**
+```
+git clone https://github.com/wiltrus/grabbit.git
+cd grabbit
+./install.sh
+```
+This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts it in `~/Applications`. It needs Xcode's command-line tools (`xcode-select --install`). Run it again to update. Your settings are kept.
+
 ```
 python3 -I -m unittest discover -s tests   # link rules, site files, error messages, extension build
 cd tests && npm install && npm test         # the pointer logic, on small fake pages
 scripts/build-app.sh --no-tools             # quick build into build/Grabbit.app
+scripts/build-app.sh                        # build with all tools bundled
+scripts/clean-mac-check.sh                  # real picture and video with an empty home and no external tools
 scripts/check-engine.sh                     # the app's side of progress and Cancel, with a stand-in engine
 scripts/render-previews.sh                  # History window, Settings and menus offscreen into build/previews
 ```
@@ -98,4 +103,4 @@ rm -f "$HOME/Library/Application Support/"*/NativeMessagingHosts/no.wiltrus.grab
 Remove the extension from your browser's extensions page.
 
 ## License
-MIT, see `LICENSE`. The DMG also carries Python, yt-dlp, gallery-dl and FFmpeg under their own licenses, see `THIRD_PARTY_NOTICES.md`.
+MIT, see `LICENSE`. The DMG also carries Python, yt-dlp, gallery-dl, QuickJS-ng and FFmpeg under their own licenses, see `THIRD_PARTY_NOTICES.md`.

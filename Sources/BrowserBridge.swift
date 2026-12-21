@@ -217,11 +217,18 @@ enum BrowserBridge {
         default:
             let chromium = installed(.chromium), firefox = installed(.firefox)
             if firefox && !chromium { return showFirefoxSetup() }
-            if !firefox { return showChromiumSetup() }
+            if chromium && !firefox { return showChromiumSetup() }
+            if !chromium && !firefox {
+                let alert = NSAlert()
+                alert.messageText = "Safari needs no extension"
+                alert.informativeText = "Open a post in Safari and press \(Config.shared.shortcut.display). Allow Grabbit to read the page address when asked. In any browser, you can copy a link and choose Save from Clipboard."
+                alert.runModal()
+                return
+            }
             let alert = NSAlert()
             alert.messageText = "Which browser?"
-            alert.informativeText = "Grabbit's extension works in Chrome, Arc, Brave, Edge, Vivaldi and Firefox."
-            alert.addButton(withTitle: "Chrome, Arc, Brave …")
+            alert.informativeText = "Choose your browser to set up the extension. Safari works without one."
+            alert.addButton(withTitle: "Chrome, Arc, Brave, Edge or Vivaldi")
             alert.addButton(withTitle: "Firefox")
             alert.addButton(withTitle: "Cancel")
             switch alert.runModal() {
@@ -234,19 +241,22 @@ enum BrowserBridge {
 
     private static func showChromiumSetup() {
         let alert = NSAlert()
+        guard exists(extensionFolder.appendingPathComponent("manifest.json")), exists(hostExecutable) else {
+            alert.messageText = Runtime.reinstall
+            alert.runModal()
+            return
+        }
         alert.messageText = "Add Grabbit to your browser"
         alert.informativeText = """
-            Works in Chrome, Arc, Brave, Edge and Vivaldi.
+            For Chrome, Arc, Brave, Edge or Vivaldi.
 
-            1. Click Continue. Grabbit copies the address chrome://extensions and shows the extension folder in Finder.
-            2. Paste the address in your browser's address bar and press Return.
-            3. Turn on Developer mode (top right).
-            4. Click Load unpacked and choose the folder Grabbit showed you.
-            5. Restart the browser.
+            1. Click Continue to copy the address and show the Browser Extension folder in Finder.
+            2. Paste the address into your browser’s address bar and press Return.
+            3. Turn on Developer mode and click Load unpacked.
+            4. Drag the highlighted folder from Finder into the file picker and click Select.
+            5. Quit and reopen your browser. Point at a post and press \(Config.shared.shortcut.display).
 
-            Then point at a post and press \(Config.shared.shortcut.display).
-
-            Safari: no extension needed. Grabbit saves the page you're on, but can't see what you point at.
+            You can also skip setup and use Save from Clipboard.
             """
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
@@ -258,25 +268,27 @@ enum BrowserBridge {
 
     private static func showFirefoxSetup() {
         let alert = NSAlert()
+        guard exists(firefoxExtensionFolder.appendingPathComponent("manifest.json")), exists(hostExecutable) else {
+            alert.messageText = Runtime.reinstall
+            alert.runModal()
+            return
+        }
         alert.messageText = "Add Grabbit to Firefox"
         alert.informativeText = """
-            1. Click Continue. Grabbit copies an address and shows the extension folder in Finder.
-            2. Paste the address in Firefox's address bar and press Return.
-            3. Click Load Temporary Add-on … and choose manifest.json in the folder Grabbit showed you.
-            4. If Grabbit's icon in the toolbar shows a red !, click it, then Allow on all sites.
+            Firefox removes this extension when it quits. Repeat these steps each time, or use Save from Clipboard.
 
-            Then point at a post and press \(Config.shared.shortcut.display).
+            1. Click Continue to copy the address and show the extension folder in Finder.
+            2. Paste the address into Firefox’s address bar and press Return.
+            3. Click Load Temporary Add-on. Open the highlighted folder in Finder and drag manifest.json into the file picker. Click Open.
+            4. Click Grabbit in Firefox’s Extensions menu. If asked, choose Allow on all sites so Grabbit can see what you point at.
 
-            Firefox removes the add-on when it quits, because Mozilla hasn't signed it yet. Repeat steps 2–3 after each restart.
-
-            Firefox Developer Edition and Nightly can keep it: set xpinstall.signatures.required to false in about:config, then install "Grabbit for Firefox.xpi" (next to the folder) from about:addons → gear menu → Install Add-on From File.
+            Point at a post and press \(Config.shared.shortcut.display).
             """
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("about:debugging#/runtime/this-firefox", forType: .string)
-        let shown = [firefoxExtensionFolder, firefoxPackage].filter(exists)
-        NSWorkspace.shared.activateFileViewerSelecting(shown.isEmpty ? [firefoxExtensionFolder] : shown)
+        NSWorkspace.shared.activateFileViewerSelecting([firefoxExtensionFolder])
     }
 }
