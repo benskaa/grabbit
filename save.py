@@ -644,14 +644,6 @@ def run_download(cmd, tmp, deadline):
                 pass
 
 
-def fingerprint(path):
-    # Compare decoded pixels and unchanged audio packets, regardless of container.
-    return subprocess.check_output([
-        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-noautorotate", "-i", str(path),
-        "-map", "0:v:0", "-map", "0:a?", "-c:a", "copy", "-fps_mode", "passthrough",
-        "-f", "streamhash", "-"])
-
-
 def codec_from_ffmpeg(text):
     """The codec of the first video stream, from what `ffmpeg -i` prints."""
     m = re.search(r"Stream #\S+.*?: Video: (\w+)", text)
@@ -673,20 +665,24 @@ def needs_conversion(path):
     if path.suffix.lower() not in {".mp4", ".mov", ".m4v", ".webm", ".mkv"}:
         return False
     try:
-        return video_codec(path) == "vp9"
+        return video_codec(path) in {"vp9", "av1"}
     except FileNotFoundError:
         return False  # No ffmpeg. Keep the file as it came, rather than lose it.
 
 
-def lossless_copy(path, target):
+def compatible_copy(path, target):
+    # CRF 0 produces very large High 4:4:4 Predictive streams. Keep fine detail with
+    # CRF 14 and use 8-bit 4:2:0 and AAC for QuickTime and Premiere.
+    info = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)],
+                          capture_output=True, text=True, errors="replace")
+    audio = re.findall(r"Stream #.*?: Audio: (\w+)", info.stderr)
+    audio_args = ["-c:a", "copy"] if all(c == "aac" for c in audio) else ["-c:a", "aac", "-b:a", "320k"]
     subprocess.run([
         "ffmpeg", "-nostdin", "-n", "-v", "error", "-xerror", "-noautorotate", "-i", str(path),
-        "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-crf", "0",
+        "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p",
         "-preset", "fast", "-threads", "6", "-fps_mode", "passthrough",
-        "-enc_time_base:v", "demux", "-c:a", "copy", "-movflags", "+faststart", str(target)
+        "-enc_time_base:v", "demux", *audio_args, "-movflags", "+faststart", str(target)
     ], check=True)
-    if fingerprint(path) != fingerprint(target):
-        raise OSError("Picture or audio differs from the original")
 
 
 # Browsers yt-dlp and gallery-dl can read cookies from.
@@ -1092,9 +1088,9 @@ def download(post):
                 ready = []
                 for i, p in enumerate(files, 1):
                     converted = Path(tmp) / f"converted-{i}.mp4"
-                    if needs_conversion(p):
+                    if config.get("quality", "compatible") == "compatible" and needs_conversion(p):
                         tell(STAGE, "convert")
-                        lossless_copy(p, converted)
+                        compatible_copy(p, converted)
                         p = converted
                     ready.append(p)
                 saved = []

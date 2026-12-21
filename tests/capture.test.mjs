@@ -208,3 +208,23 @@ test("Dribbble and ArtStation: a shot or artwork in a grid", () => {
     const art = `<projects-list-item class="gallery-grid-item"><a class="gallery-grid-link" href="https://www.artstation.com/artwork/o09YOw"><img id=x src="https://cdna.artstation.com/p/assets/images/images/1/2/3/smaller_square/a.jpg"></a></projects-list-item>`
     assert.equal(run("https://www.artstation.com/", art, "#x"), "https://www.artstation.com/artwork/o09YOw")
 })
+
+test("Dribbble: use the pointed upload with its shot as source", () => {
+    const post = "https://dribbble.com/shots/27929268"
+    const image = "https://cdn.dribbble.com/userupload/49764747/file/a.png?resize=840x"
+    const expected = image + "#grabbit-from=" + encodeURIComponent(post)
+    assert.equal(run(post, `<a href="${image}"><img src="${image}"></a>`, "img"), expected)
+    assert.equal(run(post, '<img src="https://cdn.dribbble.com/users/123/avatars/a.png">', "img"), post)
+    assert.equal(run(post, '<video poster="https://cdn.dribbble.com/userupload/1/a.png"></video>', "video"), post)
+
+    const video = "https://cdn.dribbble.com/userupload/50019096/file/clip.mp4"
+    assert.equal(run(post, `<video src="${video}"></video>`, "video"), video + "#grabbit-from=" + encodeURIComponent(post))
+
+    const dom = new JSDOM(`<drb-thumbnail><img src="${image}"><a href="/shots/27929268-title"></a></drb-thumbnail>`,
+        { url: "https://dribbble.com/" })
+    const { document, location } = dom.window
+    const overlay = document.querySelector("a"), img = document.querySelector("img")
+    overlay.getBoundingClientRect = img.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300 })
+    document.elementsFromPoint = () => [overlay, img]
+    assert.equal(resolve(sites, location, document, overlay), expected)
+})
