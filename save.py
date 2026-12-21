@@ -541,7 +541,7 @@ FAILURES = [
      "The site is limiting requests. Try again in a few minutes."),
     ("network", r"timed out|temporary failure|network is unreachable|connection (?:refused|reset|error)|"
                 r"getaddrinfo|name or service|\bssl\b",
-     "Could not reach the site. Check your connection."),
+     "Could not reach the site. Check your connection, and that no firewall is blocking Grabbit."),
     ("toolarge", r"Maximum file size exceeded", "The file is larger than 2 GB."),
     ("unsupported", r"Unsupported URL", "Found nothing to save here. Point at a picture or a video."),
 ]
@@ -1083,7 +1083,7 @@ def download(post):
                     continue
             except subprocess.TimeoutExpired as e:
                 errors.append((e.stderr or b"").decode(errors="replace"))
-                return result(False, "The download stalled. Check your connection and try again.",
+                return result(False, "Nothing is coming through. Check your connection. If you use a firewall such as LuLu, allow Grabbit in it.",
                               reason="timeout", **about)
             except OSError:
                 continue

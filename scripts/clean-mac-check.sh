@@ -1,5 +1,8 @@
 #!/bin/zsh -f
 # Run after scripts/build-app.sh. For Intel under Rosetta, pass x86_64 as the first argument.
+# Starts every bundled tool, without the network. LIVE=1 also saves a real picture and video. Only do
+# that from build/Grabbit.app: a firewall such as LuLu asks again for every copy at a new path, and
+# the connection hangs until someone answers.
 # Uses the app's own interpreter, with no saved logins, updates, configuration or user tools.
 set -euo pipefail
 cd "${0:A:h}/.."
@@ -33,7 +36,7 @@ SB
 cd "$tmp"
 /usr/bin/env -i HOME="$tmp/home" TMPDIR="$tmp/tmp" PATH=/usr/bin:/bin \
     /usr/bin/sandbox-exec -D "REAL_HOME=$HOME" -D "RESOURCES=$res" -f "$tmp/deny.sb" \
-    "$python" -IBu - "$res" "$chip" <<'PY'
+    "$python" -IBu - "$res" "$chip" "${LIVE:-0}" <<'PY'
 import json
 import platform
 import subprocess
@@ -68,10 +71,19 @@ for check in checks:
 if required:
     sys.exit("FAIL  Missing or broken: " + ", ".join(sorted(required)))
 
+if sys.argv[3] != "1":
+    print("skip  Real downloads (run with LIVE=1)")
+    sys.exit()
 for url, ext in [("https://commons.wikimedia.org/wiki/File:Cat03.jpg", ".jpg"),
                  ("https://www.youtube.com/watch?v=jNQXAC9IVRw", ".mp4")]:
     start = time.monotonic()
-    result = engine("url", url)
+    try:
+        result = engine("url", url)
+    except subprocess.TimeoutExpired:
+        result = {"ok": False, "reason": "timeout"}
+    if result["reason"] in ("timeout", "network"):
+        print(f"BLOCKED  {url}  no connection: offline or stopped by a firewall such as LuLu. Not tested.")
+        sys.exit(3)
     if not result["ok"] or len(result["files"]) != 1:
         sys.exit(f'FAIL  {url}  {result["message"]}')
     path = Path(result["files"][0]).resolve()
