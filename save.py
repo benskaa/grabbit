@@ -33,7 +33,9 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
 HERE = Path(__file__).resolve().parent
-SUPPORT = Path.home() / "Library/Application Support/Grabbit"
+# GRABBIT_SUPPORT and GRABBIT_FOLDER replace the settings folder and the save folder, for tests
+# that must not touch the real ones (scripts/live-check.py).
+SUPPORT = Path(os.environ.get("GRABBIT_SUPPORT") or Path.home() / "Library/Application Support/Grabbit")
 # Updated copies first, then the tools inside the app, then the user's own (Homebrew and friends).
 # ffmpeg and ffprobe are called by name, here and by yt-dlp, so the order matters.
 os.environ["PATH"] = ":".join([str(SUPPORT / "bin"), str(HERE / "bin"), str(Path.home() / ".local/bin"),
@@ -55,7 +57,8 @@ def load_config():
 
 
 def root_folder():
-    return Path(os.path.expanduser(str(load_config().get("folder") or "~/Documents/Grabbit")))
+    folder = os.environ.get("GRABBIT_FOLDER") or load_config().get("folder") or "~/Documents/Grabbit"
+    return Path(os.path.expanduser(str(folder)))
 
 
 ROOT = root_folder()
@@ -236,14 +239,32 @@ def content_type(url, referer=None):
     return ""
 
 
+# ArtStation keeps each picture in these sizes, smallest first. 8k and 4k exist only for big ones.
+ARTSTATION_SIZES = ["micro_square", "smaller_square", "small_square", "small", "medium", "large", "4k", "8k"]
+
+
 def larger(link):
     """Bigger versions of a picture link that image hosts are known to keep, best first.
-    Pinterest serves thumbnails like /474x/…; the same path under /originals/ is the full picture."""
+    Pinterest serves thumbnails like /474x/…; the same path under /originals/ is the full picture.
+    ArtStation has the same picture under /large/, /4k/ and /8k/. Dribbble makes its thumbnails
+    with ?resize=…; without the query it sends the uploaded file."""
     u = urlsplit(link)
-    if u.hostname == "i.pinimg.com":
+    host = (u.hostname or "").lower()
+    if host == "i.pinimg.com":
         m = re.match(r"/(?:\d+x\d*|\d+x)/(.+)$", u.path)
         if m:
             return [f"https://i.pinimg.com/originals/{m[1]}"]
+    if re.fullmatch(r"cdn[a-z]?\.artstation\.com", host):
+        m = re.match(r"(/p/assets/images/images/[\d/]+/)(" + "|".join(ARTSTATION_SIZES) + r")(/.+)$", u.path)
+        if m:
+            bigger = ARTSTATION_SIZES[ARTSTATION_SIZES.index(m[2]) + 1:]
+            query = "?" + u.query if u.query else ""
+            return [f"https://{host}{m[1]}{size}{m[3]}{query}" for size in reversed(bigger)
+                    if size in ("large", "4k", "8k")]
+    if host == "cdn.dribbble.com" and u.path.startswith(("/userupload/", "/users/")):
+        path = re.sub(r"_(?:teaser|1x|still_2x)(\.\w+)$", r"\1", u.path)
+        if u.query or path != u.path:
+            return [f"https://cdn.dribbble.com{path}"]
     return []
 
 
@@ -484,6 +505,9 @@ FAILURES = [
     ("drm", r"DRM", "This video is DRM protected, so it can't be downloaded."),
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
      "ffmpeg is missing. Install it with: brew install ffmpeg"),
+    ("check", r"asked for a browser check",
+     "The site wants a browser check. Open it in your browser, pick that browser under Use login in Grabbit's settings, and try again."),
+    ("nomedia", r"Found no pictures or videos", "This post has no pictures or videos to save."),
     ("cookies", r"cookies database|failed to decrypt|keyring|could not copy .*cookie",
      "Grabbit couldn't read your login from the browser. Try again and click Always Allow, or pick another browser in Settings."),
     ("login", r"\b401\b|unauthorized|\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
@@ -730,9 +754,10 @@ def site_domain(url):
     return ".".join(parts[-keep:])
 
 
-def aside_cookies(path, url):
+def aside_cookies(path, url, browser="aside"):
     """Aside keeps its login like Chrome does, but under its own name, which yt-dlp and gallery-dl
-    don't know. Copies the cookies for this one site into a cookies.txt they can both read."""
+    don't know. Copies the cookies for this one site into a cookies.txt they can both read.
+    Also used for other browsers when a tool needs a cookies.txt (curl, for pages)."""
     for folder in (SUPPORT / "vendor", HERE / "vendor"):
         if (folder / "yt_dlp").is_dir():
             sys.path.insert(0, str(folder))
@@ -748,7 +773,7 @@ def aside_cookies(path, url):
 
     browser_cookies._get_chromium_based_browser_settings = settings
     browser_cookies.CHROMIUM_BASED_BROWSERS = set(browser_cookies.CHROMIUM_BASED_BROWSERS) | {"aside"}
-    jar = browser_cookies.extract_cookies_from_browser("aside", logger=browser_cookies.YDLLogger())
+    jar = browser_cookies.extract_cookies_from_browser(browser, logger=browser_cookies.YDLLogger())
     domain = site_domain(url)
     out = browser_cookies.YoutubeDLCookieJar(str(path))
     for cookie in jar:
@@ -762,6 +787,213 @@ def aside_cookies(path, url):
 def file_command(link, referer, target):
     return (["/usr/bin/curl", "-q", "-fsSL", "--max-filesize", "2G", "-A", USER_AGENT]
             + WEB_ONLY + (["-e", referer] if referer else []) + ["-o", str(target), link])
+
+
+# ---------------------------------------------------------------- post pages
+# Sites no downloader knows (LinkedIn pictures, Threads, Dribbble). Grabbit reads the post's own
+# page and saves the pictures and videos it names, at the largest size the page offers. A site file
+# names its reader with "download": {"page": "<reader>"} and the method "page".
+# Each reader gets the page's HTML and the link, and returns one list per picture or video: the
+# links to try for it, best first.
+
+PAGE_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36")
+# Threads only puts the post into the page when the request looks like a browser opening it.
+PAGE_HEADERS = ["-H", "Accept: text/html,application/xhtml+xml", "-H", "Accept-Language: en-US,en;q=0.9",
+                "-H", "Sec-Fetch-Mode: navigate", "-H", "Sec-Fetch-Dest: document"]
+SCRIPT_JSON = re.compile(r"""<script[^>]*type=["']application/(?:ld\+)?json["'][^>]*>(.*?)</script>""", re.S | re.I)
+
+
+def page_json(text, must_contain=""):
+    """The JSON blocks of a page (<script type="application/json"> and ld+json), parsed."""
+    found = []
+    for m in SCRIPT_JSON.finditer(text):
+        if must_contain and must_contain not in m[1]:
+            continue
+        try:
+            found.append(json.loads(m[1]))
+        except ValueError:
+            pass
+    return found
+
+
+def walk(data):
+    """Every dict inside parsed JSON, depth first."""
+    stack = [data]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            yield item
+            stack.extend(reversed(list(item.values())))
+        elif isinstance(item, list):
+            stack.extend(reversed(item))
+
+
+def by_size(items, link="url"):
+    """Links of the candidates, largest first (width × height, else a bitrate)."""
+    def size(c):
+        return ((c.get("width") or 0) * (c.get("height") or 0), c.get("data-bitrate") or c.get("bitrate") or 0)
+    return [c[link] for c in sorted(items, key=size, reverse=True) if isinstance(c.get(link), str)]
+
+
+def linkedin_media(text, url):
+    """A LinkedIn post's public page describes the post in JSON-LD: its pictures, or its video.
+    The player lists the video's sizes in data-sources. LinkedIn signs its links, so the sizes
+    can't be changed, only chosen."""
+    for data in page_json(text):
+        for post in (data if isinstance(data, list) else [data]):
+            if not isinstance(post, dict):
+                continue
+            video = post if post.get("@type") == "VideoObject" else post.get("video")
+            if isinstance(video, dict) and video.get("contentUrl"):
+                return [linkedin_video(text, video["contentUrl"])]
+            if post.get("@type") in ("SocialMediaPosting", "DiscussionForumPosting"):
+                images = post.get("image") or []
+                images = images if isinstance(images, list) else [images]
+                return [[i["url"]] for i in images if isinstance(i, dict) and isinstance(i.get("url"), str)]
+    return []
+
+
+def linkedin_video(text, content_url):
+    """The sizes of the post's video, largest first. data-sources holds them as JSON."""
+    asset = re.search(r"/vid/v2/([\w-]+)/", content_url)
+    for m in re.finditer(r'data-sources="([^"]+)"', text):
+        try:
+            sources = json.loads(html.unescape(m[1]))
+        except ValueError:
+            continue
+        links = [s for s in sources if isinstance(s, dict) and isinstance(s.get("src"), str)]
+        if asset and not any(asset[1] in s["src"] for s in links):
+            continue  # Another post's video, further down the page.
+        def height(s):
+            p = re.search(r"mp4-(\d+)p", s["src"])
+            return (int(p[1]) if p else 0, s.get("data-bitrate") or 0)
+        found = [s["src"] for s in sorted(links, key=height, reverse=True)]
+        return found + [content_url] if content_url not in found else found
+    return [content_url]
+
+
+def threads_media(text, url):
+    """Threads puts the post into its page as JSON, with each picture in several sizes and each
+    video in several qualities. A carousel holds the pictures and videos of a post."""
+    m = re.search(r"/post/([\w-]+)", urlsplit(url).path)
+    code = m[1] if m else ""
+    for data in page_json(text, '"' + code + '"'):
+        for post in walk(data):
+            if post.get("code") != code or not any(post.get(k) for k in ("image_versions2", "video_versions", "carousel_media")):
+                continue
+            found = []
+            for item in post.get("carousel_media") or [post]:
+                videos = by_size(item.get("video_versions") or [])
+                images = by_size((item.get("image_versions2") or {}).get("candidates") or [])
+                if videos or images:
+                    found.append(videos or images)
+            return found
+    return []
+
+
+def dribbble_media(text, url):
+    """A Dribbble shot lists its uploads in window.__INITIAL_STATE__: the original file of each
+    picture and video, which the shot itself shows smaller. Older shots only name one picture."""
+    found = []
+    for m in re.finditer(r"window\.__INITIAL_STATE__\s*=\s*", text):
+        try:
+            data, _ = json.JSONDecoder().raw_decode(text, m.end())
+        except ValueError:
+            continue
+        for block in walk(data):
+            for upload in block.get("userUploadsAttributes") or []:
+                if not isinstance(upload, dict):
+                    continue
+                original = upload.get("originalUrl") or ""
+                if not original and (upload.get("fileDetails") or {}).get("id"):
+                    original = "https://cdn.dribbble.com/" + upload["fileDetails"]["id"]
+                links = [u for u in (original, upload.get("largeVideoUrl")) if isinstance(u, str) and u.startswith("https://")]
+                if links and links not in found:
+                    found.append(links)
+    if found:
+        return found
+    for data in page_json(text):
+        for item in (data if isinstance(data, list) else [data]):
+            if isinstance(item, dict) and item.get("@type") in ("VideoObject", "ImageObject") and item.get("contentUrl"):
+                found.append([item["contentUrl"]])
+    if not found:
+        m = PAGE_PICTURE.search(text)
+        if m:
+            picture = urljoin(url, html.unescape(m[1] or m[2]))
+            found.append(larger(picture) + [picture])
+    return found
+
+
+# The readers, and whether they need the login from the browser. Dribbble needs it for the check
+# its firewall makes browsers pass. The others give everything without, and read a page made for
+# visitors who aren't logged in.
+PAGES = {"linkedin": (linkedin_media, False), "threads": (threads_media, False), "dribbble": (dribbble_media, True)}
+PAGE_RUNNER = ("import importlib.util, sys; "
+               "spec = importlib.util.spec_from_file_location('grabbit_save', sys.argv[1]); "
+               "save = importlib.util.module_from_spec(spec); spec.loader.exec_module(save); "
+               "sys.exit(save.page_main(sys.argv[2:]))")
+
+
+def page_command(reader, url, folder, cookies):
+    """Runs page_main in its own process, so it can be stopped and watched like the downloaders."""
+    return [sys.executable, "-I", "-c", PAGE_RUNNER, str(Path(__file__).resolve()), reader, url, folder] + cookies
+
+
+def cookie_jar(cookies, url):
+    """A cookies.txt for curl from what cookie_args() returned, or None."""
+    if cookies[:1] == ["--cookies"]:
+        return cookies[1]
+    if cookies[:1] == ["--cookies-from-browser"]:
+        handle, name = tempfile.mkstemp(prefix="grabbit-cookies-", suffix=".txt")
+        os.close(handle)
+        atexit.register(lambda: os.path.exists(name) and os.unlink(name))
+        try:
+            return aside_cookies(Path(name), url, cookies[1])
+        except Exception as e:  # Keychain refused, locked database
+            print(f"Could not read browser cookies: failed to decrypt ({type(e).__name__})", file=sys.stderr)
+    return None
+
+
+def page_main(args):
+    """Reads a post's page and saves what it names into a folder. Arguments: the reader, the link,
+    the folder, then the cookie arguments from cookie_args(). Errors go to stderr, for explain()."""
+    reader, url, folder, cookies = args[0], args[1], Path(args[2]), args[3:]
+    read, wants_login = PAGES[reader]
+    jar = cookie_jar(cookies, url) if wants_login else None
+    folder.mkdir(parents=True, exist_ok=True)
+    page = folder.parent / (folder.name + "-page.html")
+    run = subprocess.run(["/usr/bin/curl", "-q", "-sSL", "--compressed", "--max-time", "30", "-A", PAGE_AGENT]
+                         + WEB_ONLY + PAGE_HEADERS + (["-b", jar] if jar else [])
+                         + ["-o", str(page), "-w", "%{http_code}", url], capture_output=True, text=True)
+    code = run.stdout.strip()
+    if run.returncode:
+        print(run.stderr.strip() or "curl failed", file=sys.stderr)
+        return 1
+    if code == "202":
+        # Amazon's firewall in front of Dribbble answers 202 with an empty page and a challenge.
+        print("The site asked for a browser check (HTTP 202 challenge)", file=sys.stderr)
+        return 1
+    if not code.startswith("2"):
+        print(f"HTTP Error {code}", file=sys.stderr)
+        return 1
+    items = read(page.read_text(errors="replace"), url)
+    if not items:
+        print("Found no pictures or videos in this post", file=sys.stderr)
+        return 1
+    saved = 0
+    for i, links in enumerate(items, 1):
+        target = folder / f"{i:03}"
+        for link in links:
+            if not link.startswith("https://"):
+                continue
+            if subprocess.run(file_command(link, url, target)).returncode == 0:
+                saved += 1
+                break
+            if target.exists():
+                target.unlink()
+    name_by_type(folder)
+    return 0 if saved else 1
 
 
 def build_commands(post, tmp, config):
@@ -788,6 +1020,14 @@ def build_commands(post, tmp, config):
             commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15"]
                              + (cookies := cookies if cookies is not None else cookie_args(config, tmp, post["source"]))
                              + ["-D", tmp + "/g", post["source"]], "g"))
+        elif method == "page":
+            reader = download.get("page")
+            if reader not in PAGES:
+                continue
+            if PAGES[reader][1]:
+                cookies = cookies if cookies is not None else cookie_args(config, tmp, post["source"])
+            commands.append((page_command(reader, post["source"], tmp + "/p",
+                                          (cookies or []) if PAGES[reader][1] else []), "p"))
         elif method == "video":
             ytdlp = ytdlp_command()
             if ytdlp is None:

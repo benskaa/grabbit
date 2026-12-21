@@ -4,7 +4,7 @@
 
 Point at something in your browser, press **⌃⌥S**, and it's saved. A small menu-bar app for macOS that keeps references from the web in one folder.
 
-Works on any website: point at a picture or a video and that file is saved. Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance get special handling, so the whole post is saved. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
+Works on any website: point at a picture or a video and that file is saved. Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest, Behance, TikTok, Facebook, LinkedIn, Threads, Dribbble and ArtStation get special handling, so the whole post is saved: every picture of a carousel, at the largest size the site offers. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
 
 Point at a post in a feed and that post is saved. Otherwise the page you are on is saved. On other sites, Grabbit saves the largest version of the picture under the pointer, or the video. Images keep full resolution. Video is saved as H.264 MP4, so it opens in Premiere and QuickTime.
 
@@ -61,6 +61,8 @@ Menu-bar icon → **Settings …**
 - DRM-protected video can't be downloaded.
 - On sites without special handling, video that streams in pieces is handed to yt-dlp's generic extractor with the page. That works on many sites, not all. Pictures drawn on a canvas can't be saved.
 - Safari and other browsers without the extension save the page in front, not the post under the pointer.
+- Dribbble only lets browsers in. Pick the browser you use under **Use login**, and have Dribbble open in it.
+- LinkedIn pictures come at the size LinkedIn shows visitors who aren't logged in (up to 1280 px).
 - YouTube works without extra software. For the most formats, install [Deno](https://deno.com) (`brew install deno`), which yt-dlp uses when it finds it.
 
 ## Responsible use
@@ -69,6 +71,7 @@ Grabbit is for collecting references you're allowed to keep. Respect copyright a
 ## Development
 ```
 python3 -I -m unittest discover -s tests   # link rules, site files, error messages, extension build
+python3 -I scripts/live-check.py --no-login  # real downloads into a temporary folder (needs Python 3.11+)
 cd tests && npm install && npm test         # the pointer logic, on small fake pages
 scripts/build-app.sh --no-tools             # quick build into build/Grabbit.app
 scripts/check-engine.sh                     # the app's side of progress and Cancel, with a stand-in engine

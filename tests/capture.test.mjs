@@ -155,3 +155,56 @@ test("Any site: a picture under a layer on top of it, with a fake layout", () =>
     // A big box with a small picture in its middle is not that picture.
     assert.equal(resolve(sites, location, document, document.getElementById("page")), "")
 })
+
+test("TikTok: a grid item, and the For You feed, which only names the video's id", () => {
+    const grid = `<div data-e2e="user-post-item"><div id=x></div><a href="/@nasa/photo/7720374260904037646">p</a></div>`
+    assert.equal(run("https://www.tiktok.com/@nasa", grid, "#x"), "https://www.tiktok.com/@nasa/photo/7720374260904037646")
+    const feed = `<article data-e2e="recommend-list-item-container"><section data-player-item-id="7719814009528290582">
+        <div><video id=x src="blob:https://www.tiktok.com/1"></video></div></section>
+        <a href="/@someone">someone</a></article>
+        <article data-e2e="recommend-list-item-container" data-spacer-item-id="7720736561234496790"><div id=y></div></article>`
+    assert.equal(run("https://www.tiktok.com/foryou", feed, "#x"), "https://www.tiktok.com/share/video/7719814009528290582")
+    assert.equal(run("https://www.tiktok.com/foryou", feed, "#y"), "https://www.tiktok.com/share/video/7720736561234496790")
+    assert.equal(run("https://www.tiktok.com/@nasa/video/7720719284049022221", "<div id=x></div>", "#x"),
+        "https://www.tiktok.com/@nasa/video/7720719284049022221")
+})
+
+test("Facebook: a picture links to its photo, a video names its id", () => {
+    const photo = `<a href="https://www.facebook.com/photo/?fbid=1716033323225370&set=a.416661013162614&__cft__[0]=AZh"><img id=x src="https://scontent.xx.fbcdn.net/a.jpg"></a>`
+    assert.equal(run("https://www.facebook.com/NASA/", photo, "#x"), "https://www.facebook.com/photo/?fbid=1716033323225370")
+    const video = `<div data-video-id="3009630156042088"><div><video id=x src="blob:https://www.facebook.com/1"></video></div></div>`
+    assert.equal(run("https://www.facebook.com/NASA/", video, "#x"), "https://www.facebook.com/watch/?v=3009630156042088")
+    assert.equal(run("https://www.facebook.com/reel/1167305395752889/", "<div id=x></div>", "#x"),
+        "https://www.facebook.com/reel/1167305395752889")
+})
+
+test("LinkedIn: a feed card names its post only in an id", () => {
+    const share = `<div role="listitem" componentkey="update-card-focusKDVM"><div id=x></div>
+        <div id="translatable-commentary-FeTranslationUrn(contentUrnCommentUrn=null, contentUrnShareUrn=ContentUrnShareUrn(shareUrn=ShareUrn(shareId=7540864065640914944)), contentUrnUgcPostUrn=null)">text</div></div>`
+    assert.equal(run("https://www.linkedin.com/company/nasa/posts/", share, "#x"),
+        "https://www.linkedin.com/feed/update/urn:li:share:7540864065640914944/")
+    const ugc = `<div role="listitem" componentkey="update-card-focusX"><img id=x src="https://media.licdn.com/a.jpg">
+        <div id="translatable-commentary-FeTranslationUrn(contentUrnShareUrn=null, contentUrnUgcPostUrn=ContentUrnUgcPostUrn(userGeneratedContentPostUrn=UserGeneratedContentPostUrn(userGeneratedContentId=7539091193649942528)))">t</div></div>`
+    assert.equal(run("https://www.linkedin.com/feed/", ugc, "#x"),
+        "https://www.linkedin.com/feed/update/urn:li:ugcPost:7539091193649942528/")
+    const old = `<div data-urn="urn:li:activity:7539091194685865985"><span id=x>t</span></div>`
+    assert.equal(run("https://www.linkedin.com/feed/", old, "#x"),
+        "https://www.linkedin.com/feed/update/urn:li:activity:7539091194685865985/")
+})
+
+test("Threads: the timestamp of the post under the pointer", () => {
+    const html = `<div data-pressable-container="true"><div id=x>text</div>
+        <a href="/@nasa/post/DgqUeutEh_9"><time datetime="2026-12-01">1d</time></a>
+        <a href="/@nasa/post/DgqUeutEh_9/media"><img src="https://scontent.cdninstagram.com/a.jpg"></a></div>
+        <div data-pressable-container="true"><div id=y>reply</div><a href="/@other/post/DhOTHER123"><time>2h</time></a></div>`
+    assert.equal(run("https://www.threads.com/@nasa", html, "#x"), "https://www.threads.com/@nasa/post/DgqUeutEh_9")
+    assert.equal(run("https://www.threads.com/@nasa/post/DgqUeutEh_9", html, "#y"), "https://www.threads.com/@other/post/DhOTHER123")
+})
+
+test("Dribbble and ArtStation: a shot or artwork in a grid", () => {
+    const shot = `<div class="shot2-item" data-shot-item="27997987"><div class="shot2-item-thumbnail"><div id=x></div>
+        <a class="shot2-item-thumbnail__link" href="/shots/27997987-Selected-Logos-Vol-02">t</a></div></div>`
+    assert.equal(run("https://dribbble.com/shots/popular", shot, "#x"), "https://dribbble.com/shots/27997987")
+    const art = `<projects-list-item class="gallery-grid-item"><a class="gallery-grid-link" href="https://www.artstation.com/artwork/o09YOw"><img id=x src="https://cdna.artstation.com/p/assets/images/images/1/2/3/smaller_square/a.jpg"></a></projects-list-item>`
+    assert.equal(run("https://www.artstation.com/", art, "#x"), "https://www.artstation.com/artwork/o09YOw")
+})
