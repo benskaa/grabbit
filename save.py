@@ -13,6 +13,7 @@ Sites are described by the JSON files in sites/. See docs/adding-a-site.md.
 import atexit
 import datetime
 import fcntl
+import functools
 import hashlib
 import html
 import ipaddress
@@ -302,16 +303,15 @@ def generic_post(url):
     return post
 
 
-def media_file(path):
-    kind = subprocess.check_output(["file", "-b", "--mime-type", str(path)]).decode().strip()
-    return kind in EXTENSIONS
+def mime_type(path):
+    return subprocess.check_output(["file", "-b", "--mime-type", str(path)]).decode().strip()
 
 
 def name_by_type(folder):
     """Gives downloaded files the extension of what they really are. Removes anything that is
     not a picture or video, like the web page a server sends instead of the file."""
     for path in list(folder.glob("*")):
-        kind = subprocess.check_output(["file", "-b", "--mime-type", str(path)]).decode().strip()
+        kind = mime_type(path)
         if kind in EXTENSIONS:
             path.rename(path.with_suffix(EXTENSIONS[kind]))
         else:
@@ -321,24 +321,27 @@ def name_by_type(folder):
 # ---------------------------------------------------------------- tools
 
 def tool(name):
-    if BUNDLED:
-        path = HERE / "bin" / name
-        return str(path) if path.is_file() and os.access(path, os.X_OK) else None
-    for folder in (SUPPORT / "bin", HERE / "bin"):
-        p = folder / name
-        if p.is_file() and os.access(p, os.X_OK):
-            return str(p)
-    return shutil.which(name)
+    for folder in [HERE / "bin"] if BUNDLED else [SUPPORT / "bin", HERE / "bin"]:
+        path = folder / name
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None if BUNDLED else shutil.which(name)
+
+
+def vendor_with(package):
+    """The folder to import a Python package from: the updated copies in Application Support,
+    else the ones inside the app. None if neither has it."""
+    return next((folder for folder in (SUPPORT / "vendor", HERE / "vendor") if (folder / package).is_dir()), None)
 
 
 def package_command(package, program):
     """Runs a Python package from the updated copies in Application Support, then the copy inside
     the app, then whatever is installed on the Mac (Homebrew and friends)."""
-    for folder in (SUPPORT / "vendor", HERE / "vendor"):
-        if (folder / package).is_dir():
-            return [sys.executable, "-IB", "-c",
-                    f"import sys; sys.path.insert(0, sys.argv.pop(1)); from {package} import main; main()",
-                    str(folder)]
+    folder = vendor_with(package)
+    if folder:
+        return [sys.executable, "-IB", "-c",
+                f"import sys; sys.path.insert(0, sys.argv.pop(1)); from {package} import main; main()",
+                str(folder)]
     if BUNDLED:
         return None
     found = tool(program)
@@ -359,8 +362,7 @@ def ytdlp_command():
 
 
 def youtube_ready():
-    vendor = SUPPORT / "vendor" if (SUPPORT / "vendor/yt_dlp").is_dir() else HERE / "vendor"
-    solver = vendor / "yt_dlp_ejs/yt/solver"
+    solver = (vendor_with("yt_dlp") or HERE / "vendor") / "yt_dlp_ejs/yt/solver"
     return tool("qjs") and all((solver / name).is_file() for name in ("core.min.js", "lib.min.js"))
 
 
@@ -670,15 +672,14 @@ def codec_from_ffmpeg(text):
     return m[1] if m else ""
 
 
+def probe(path):
+    """What `ffmpeg -i` says about a file. The app doesn't carry ffprobe: it's as big as ffmpeg."""
+    return subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)],
+                          capture_output=True, text=True, errors="replace").stderr
+
+
 def video_codec(path):
-    # The app doesn't carry ffprobe (it's as big as ffmpeg), so ffmpeg answers when it's missing.
-    if shutil.which("ffprobe"):
-        return subprocess.check_output([
-            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-            "stream=codec_name", "-of", "csv=p=0", str(path)]).decode().strip()
-    run = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)],
-                         capture_output=True, text=True, errors="replace")
-    return codec_from_ffmpeg(run.stderr)
+    return codec_from_ffmpeg(probe(path))
 
 
 def needs_conversion(path):
@@ -693,9 +694,7 @@ def needs_conversion(path):
 def compatible_copy(path, target):
     # CRF 0 produces very large High 4:4:4 Predictive streams. Keep fine detail with
     # CRF 14 and use 8-bit 4:2:0 and AAC for QuickTime and Premiere.
-    info = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)],
-                          capture_output=True, text=True, errors="replace")
-    audio = re.findall(r"Stream #.*?: Audio: (\w+)", info.stderr)
+    audio = re.findall(r"Stream #.*?: Audio: (\w+)", probe(path))
     audio_args = ["-c:a", "copy"] if all(c == "aac" for c in audio) else ["-c:a", "aac", "-b:a", "320k"]
     subprocess.run([
         "ffmpeg", "-nostdin", "-n", "-v", "error", "-xerror", "-noautorotate", "-i", str(path),
@@ -736,6 +735,15 @@ def has_cookies(browser):
     return any(next(home.glob(pattern), None) for pattern in COOKIE_STORES.get(browser, []))
 
 
+def cookie_file():
+    """An empty file for cookies. Not in the save folder, which may sync to the cloud.
+    Readable only by you, gone on exit."""
+    handle, name = tempfile.mkstemp(prefix="grabbit-cookies-", suffix=".txt")
+    os.close(handle)
+    atexit.register(lambda: os.path.exists(name) and os.unlink(name))
+    return Path(name)
+
+
 # Why the login couldn't be read this time, for explain().
 cookie_problem = None
 
@@ -753,11 +761,7 @@ def cookie_args(config, tmp=None, url=""):
     if tmp is None:
         return []
     try:
-        # Not in the save folder, which may sync to the cloud. Readable only by you, gone on exit.
-        handle, name = tempfile.mkstemp(prefix="grabbit-cookies-", suffix=".txt")
-        os.close(handle)
-        atexit.register(lambda: os.path.exists(name) and os.unlink(name))
-        return ["--cookies", aside_cookies(Path(name), url)]
+        return ["--cookies", aside_cookies(cookie_file(), url)]
     except Exception as e:  # Keychain refused, locked database, a change in Aside
         cookie_problem = f"Could not read Aside cookies: failed to decrypt ({type(e).__name__})"
         return []
@@ -774,10 +778,9 @@ def aside_cookies(path, url, browser="aside"):
     """Aside keeps its login like Chrome does, but under its own name, which yt-dlp and gallery-dl
     don't know. Copies the cookies for this one site into a cookies.txt they can both read.
     Also used for other browsers when a tool needs a cookies.txt (curl, for pages)."""
-    for folder in (SUPPORT / "vendor", HERE / "vendor"):
-        if (folder / "yt_dlp").is_dir():
-            sys.path.insert(0, str(folder))
-            break
+    folder = vendor_with("yt_dlp")
+    if folder:
+        sys.path.insert(0, str(folder))
     from yt_dlp import cookies as browser_cookies
     known = browser_cookies._get_chromium_based_browser_settings
 
@@ -961,11 +964,8 @@ def cookie_jar(cookies, url):
     if cookies[:1] == ["--cookies"]:
         return cookies[1]
     if cookies[:1] == ["--cookies-from-browser"]:
-        handle, name = tempfile.mkstemp(prefix="grabbit-cookies-", suffix=".txt")
-        os.close(handle)
-        atexit.register(lambda: os.path.exists(name) and os.unlink(name))
         try:
-            return aside_cookies(Path(name), url, cookies[1])
+            return aside_cookies(cookie_file(), url, cookies[1])
         except Exception as e:  # Keychain refused, locked database
             print(f"Could not read browser cookies: failed to decrypt ({type(e).__name__})", file=sys.stderr)
     return None
@@ -1013,10 +1013,12 @@ def page_main(args):
 
 
 def build_commands(post, tmp, config):
-    cookies = None  # read once, and only for a tool that can use it
     """The downloaders to try, in order. Returns (commands, tools that are missing)."""
     download = post["site"].get("download", {})
     commands, missing = [], []
+    # The cookie arguments: read once, and only for a tool that can use them.
+    login = functools.cache(lambda: cookie_args(config, tmp, post["source"]))
+
     for method in post["methods"]:
         if method == "direct":
             target = Path(tmp) / "img" / Path(post["source"]).name
@@ -1033,24 +1035,20 @@ def build_commands(post, tmp, config):
             if base is None:
                 missing.append("gallery-dl")
                 continue
-            commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15"]
-                             + (cookies := cookies if cookies is not None else cookie_args(config, tmp, post["source"]))
+            commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15"] + login()
                              + ["-D", tmp + "/g", post["source"]], "g"))
         elif method == "page":
             reader = download.get("page")
             if reader not in PAGES:
                 continue
-            if PAGES[reader][1]:
-                cookies = cookies if cookies is not None else cookie_args(config, tmp, post["source"])
             commands.append((page_command(reader, post["source"], tmp + "/p",
-                                          (cookies or []) if PAGES[reader][1] else []), "p"))
+                                          login() if PAGES[reader][1] else []), "p"))
         elif method == "video":
             ytdlp = ytdlp_command()
             if ytdlp is None:
                 missing.append("yt-dlp")
                 continue
-            cookies = cookies if cookies is not None else cookie_args(config, tmp, post["source"])
-            args = list(download.get("videoArgs", [])) + cookies
+            args = download.get("videoArgs", []) + login()
             if config.get("quality", "compatible") == "compatible":
                 args += download.get("compatibleArgs", [])
             commands.append((ytdlp + ["--ignore-config", "--no-playlist", "--socket-timeout", "15",
@@ -1089,7 +1087,7 @@ def download(post):
                 continue
             if sub == "f":
                 found = Path(tmp) / sub / "download"
-                picture = found.exists() and not media_file(found) and page_picture(found, cmd[-1])
+                picture = found.exists() and mime_type(found) not in EXTENSIONS and page_picture(found, cmd[-1])
                 name_by_type(Path(tmp) / sub)
                 if picture:
                     # The link led to a page about the picture. Fetch the picture that page names.
@@ -1101,8 +1099,7 @@ def download(post):
                         pass
             files = sorted(p for p in (Path(tmp) / sub).glob("*") if p.is_file()
                            and p.suffix.lower() in MEDIA and p.stat().st_size > 0)
-            if sub == "img" and files and not subprocess.check_output(
-                    ["file", "-b", "--mime-type", str(files[0])]).startswith(b"image/"):
+            if sub == "img" and files and not mime_type(files[0]).startswith("image/"):
                 continue
             if files:
                 account = account_from(tmp, sub)
@@ -1190,6 +1187,10 @@ def version_of(cmd, flag="--version"):
         return None
 
 
+def downloader_versions():
+    return [version_of(ytdlp_command()), version_of(gallery_command())]
+
+
 def doctor():
     checks = []
 
@@ -1223,12 +1224,14 @@ def update():
         return result(False, "This build uses separate downloads. Get the full Grabbit app to update them.")
     if not (ytdlp_command() and gallery_command()) or (BUNDLED and not (tool("ffmpeg") and youtube_ready())):
         return result(False, REINSTALL, reason="tool")
-    before = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
+    before = downloader_versions()
     SUPPORT.mkdir(parents=True, exist_ok=True)
     fresh = SUPPORT / "vendor.new"
     shutil.rmtree(fresh, ignore_errors=True)
-    run = subprocess.run([sys.executable, "-I", "-m", "pip", "install", "--upgrade", "--quiet",
-                          "--disable-pip-version-check", "--no-compile", "--target", str(fresh),
+    # pip compiles the copies it installs, so they start as fast as the ones inside the app.
+    # -B: pip itself must not write bytecode into the app.
+    run = subprocess.run([sys.executable, "-IB", "-m", "pip", "install", "--upgrade", "--quiet",
+                          "--disable-pip-version-check", "--target", str(fresh),
                           "yt-dlp", "yt-dlp-ejs", "mutagen", "certifi", "gallery-dl"],
                          capture_output=True, text=True, timeout=600)
     if run.returncode != 0 or not (fresh / "yt_dlp").is_dir() or not (fresh / "gallery_dl").is_dir():
@@ -1244,7 +1247,7 @@ def update():
         fresh.rename(SUPPORT / "vendor")
     shutil.rmtree(old, ignore_errors=True)
     (SUPPORT / "last-update").write_text(str(int(time.time())))
-    after = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
+    after = downloader_versions()
     return result(True, "Downloads updated." if after != before else "Downloads are up to date.")
 
 
@@ -1295,6 +1298,6 @@ if __name__ == "__main__":
             out = main(mode, sys.stdin.buffer.read() if mode in ("url", "png") else b"")
     except Stopped:
         out = result(False, "This took too long, so Grabbit stopped it.", reason="stopped")
-    except OSError as e:
+    except OSError:
         out = result(False, "Grabbit couldn't save here. Choose another folder under Save To in the menu bar.", reason="folder")
     print(json.dumps(out))
