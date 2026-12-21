@@ -94,14 +94,10 @@ class Cookies(unittest.TestCase):
         import tempfile
         post = save.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         post["methods"] = ["gallery", "video"]
-        with tempfile.TemporaryDirectory() as tmp:
-            old_gallery, old_tool = save.gallery_command, save.tool
-            save.gallery_command = lambda: ["gallery-dl"]
-            save.tool = lambda name: name
-            try:
-                commands, _ = save.build_commands(post, tmp, config)
-            finally:
-                save.gallery_command, save.tool = old_gallery, old_tool
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(save, "gallery_command", lambda: ["gallery-dl"]), \
+                mock.patch.object(save, "tool", lambda name: name):
+            commands, _ = save.build_commands(post, tmp, config)
         return [cmd for cmd, _ in commands]
 
     def test_off_by_default(self):
@@ -110,12 +106,8 @@ class Cookies(unittest.TestCase):
                 self.assertNotIn("--cookies-from-browser", cmd)
 
     def test_on_when_chosen(self):
-        old = save.has_cookies
-        save.has_cookies = lambda browser: True
-        try:
+        with mock.patch.object(save, "has_cookies", lambda browser: True):
             commands = self.commands({"cookiesFrom": "Chrome"})
-        finally:
-            save.has_cookies = old
         for cmd in commands:
             i = cmd.index("--cookies-from-browser")
             self.assertEqual(cmd[i + 1], "chrome")
@@ -124,13 +116,9 @@ class Cookies(unittest.TestCase):
 
     def test_skipped_when_browser_is_missing(self):
         # Choosing a browser that isn't installed used to fail every download with "needs a login".
-        old = save.has_cookies
-        save.has_cookies = lambda browser: False
-        try:
+        with mock.patch.object(save, "has_cookies", lambda browser: False):
             for cmd in self.commands({"cookiesFrom": "chromium"}):
                 self.assertNotIn("--cookies-from-browser", cmd)
-        finally:
-            save.has_cookies = old
 
     def test_instagram_401_means_login(self):
         text = "[instagram][error] HttpError: '401 Unauthorized' for 'https://www.instagram.com/api/v1/media/1/info/'"

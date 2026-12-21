@@ -69,21 +69,28 @@ def python(resources, arch):
     with tempfile.TemporaryDirectory(dir=resources) as tmp:
         unpack(archive, tmp)
         shutil.move(str(Path(tmp) / "python"), target)
-    # Not needed at run time, and they make the app bigger.
-    for junk in ("share", "include", "lib/python3.12/test", "lib/python3.12/idlelib",
-                 "lib/python3.12/tkinter", "lib/python3.12/turtledemo", "lib/python3.12/ensurepip",
-                 "lib/python3.12/lib2to3", "lib/python3.12/pydoc_data", "lib/python3.12/__pycache__",
-                 "lib/python3.12/config-3.12-darwin", "lib/tcl9", "lib/itcl4.3.9", "lib/thread3.0.7"):
-        shutil.rmtree(target / junk, ignore_errors=True)
-    for lib in (target / "lib" / "python3.12" / "lib-dynload").glob("_tkinter*"):
-        lib.unlink()
-    for lib in (target / "lib").glob("libtcl*"):
-        lib.unlink()
-    for lib in (target / "lib").glob("libtk*"):
-        lib.unlink()
-    shutil.rmtree(target / "lib" / "tcl9.0", ignore_errors=True)
-    shutil.rmtree(target / "lib" / "tk9.0", ignore_errors=True)
+    # Not needed at run time, and they make the app bigger. python3 has Python built in and doesn't
+    # use libpython.
+    for junk in ("share", "include", "lib/pkgconfig", "lib/libpython*", "lib/*tcl*", "lib/tk*",
+                 "lib/libtk*", "lib/itcl*", "lib/thread*", "lib/python3.12/lib-dynload/_tkinter*",
+                 "lib/python3.12/config-3.12-darwin",
+                 *("lib/python3.12/" + name for name in ("test", "idlelib", "tkinter", "turtledemo",
+                                                         "ensurepip", "lib2to3", "pydoc_data"))):
+        for path in target.glob(junk):
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+    zip_pip(target / "lib" / "python3.12" / "site-packages")
     return target / "bin" / "python3"
+
+
+def zip_pip(site):
+    """Only updates use pip. Zipped it is a quarter of the size, and `python -m pip` still works."""
+    with zipfile.ZipFile(site / "pip.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted((site / "pip").rglob("*")):
+            # The .exe files are launchers for Windows.
+            if path.is_file() and path.suffix not in (".pyc", ".exe"):
+                z.write(path, path.relative_to(site))
+    shutil.rmtree(site / "pip")
+    (site / "pip.pth").write_text("pip.zip\n")
 
 
 def unzip_one(archive, name, dest):
@@ -97,21 +104,20 @@ def ffmpeg(resources, arches):
     bin_dir = resources / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     # ffprobe is left out on purpose: it is as big as ffmpeg, and save.py and yt-dlp manage without.
-    for tool in ("ffmpeg",):
-        parts = []
-        for arch in arches:
-            entry = TOOLS["ffmpeg"][arch][tool]
-            part = bin_dir / f".{tool}-{arch}"
-            unzip_one(fetch(entry["url"], entry["sha256"]), tool, part)
-            parts.append(part)
-        target = bin_dir / tool
-        if len(parts) == 1:
-            parts[0].rename(target)
-        else:
-            subprocess.run(["lipo", "-create", "-output", str(target)] + [str(p) for p in parts], check=True)
-            for p in parts:
-                p.unlink()
-        target.chmod(0o755)
+    parts = []
+    for arch in arches:
+        entry = TOOLS["ffmpeg"][arch]
+        part = bin_dir / f".ffmpeg-{arch}"
+        unzip_one(fetch(entry["url"], entry["sha256"]), "ffmpeg", part)
+        parts.append(part)
+    target = bin_dir / "ffmpeg"
+    if len(parts) == 1:
+        parts[0].rename(target)
+    else:
+        subprocess.run(["lipo", "-create", "-output", str(target)] + [str(p) for p in parts], check=True)
+        for p in parts:
+            p.unlink()
+    target.chmod(0o755)
 
 
 def quickjs(resources, arches):
@@ -158,8 +164,18 @@ def packages(resources, python_exe):
                     "--implementation", "py", "--python-version", "3.12",
                     "gallery-dl==" + TOOLS["gallery-dl"]["version"],
                     "yt-dlp==" + TOOLS["yt-dlp"]["version"]] + TOOLS["yt-dlp"]["extras"], check=True)
-    for junk in vendor.glob("bin"):
-        shutil.rmtree(junk)
+    for junk in ("bin", "share"):  # Scripts, man pages and shell completions.
+        shutil.rmtree(vendor / junk, ignore_errors=True)
+
+
+def compile_bytecode(resources, python_exe):
+    """The app never writes into itself, so without bytecode every run compiles Python again.
+    Unchecked, because copying the app changes the dates that ordinary bytecode is checked against.
+    yt-dlp's extractors are left out to save space: it loads only the one a link needs."""
+    for tree in resources.glob("python/*/lib"), [resources / "vendor"]:
+        subprocess.run([str(python_exe), "-IB", "-m", "compileall", "-qq", "-f", "-j0",
+                        "--invalidation-mode", "unchecked-hash", "-s", str(resources),
+                        "-x", "yt_dlp/extractor/(?!lazy_extractors|common|__init__)", *map(str, tree)], check=True)
 
 
 def main():
@@ -171,11 +187,10 @@ def main():
     exes = {arch: python(resources, arch) for arch in arches}
     # pip has to run on this Mac with Python 3.12. Apple's 3.9 refuses yt-dlp, so when building for
     # the other processor type, unpack this Mac's Python next to the build just to run pip.
-    if host in exes:
-        packages(resources, exes[host])
-    else:
-        with tempfile.TemporaryDirectory(dir=resources.parent) as tmp:
-            packages(resources, python(Path(tmp), host))
+    with tempfile.TemporaryDirectory(dir=resources.parent) as tmp:
+        exe = exes.get(host) or python(Path(tmp), host)
+        packages(resources, exe)
+        compile_bytecode(resources, exe)
     ytdlp(resources)
     ffmpeg(resources, arches)
     quickjs(resources, arches)
