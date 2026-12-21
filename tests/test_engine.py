@@ -349,6 +349,12 @@ class PartialPosts(unittest.TestCase):
         self.assertIsNone(self.grab([1, 2], count=2, code=4)["reason"])
         self.assertTrue(self.grab([1, 2], count=2)["message"].startswith("Already in"))
 
+    def test_parts_the_downloader_skips_are_not_missing(self):
+        # ArtStation counts embeds that gallery-dl leaves out, and exits 0.
+        first = self.grab([1, 2], count=3)
+        self.assertEqual(first["message"], f"Saved 2 from Instagram to {self.folder.name}")
+        self.assertTrue(self.grab([1, 2], count=3)["message"].startswith("Already in"))
+
     def test_page_readers_say_how_many_the_post_has(self):
         def run(cmd, **kwargs):
             if cmd[0] == "/usr/bin/curl":  # The post's page.

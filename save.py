@@ -1175,7 +1175,10 @@ def download(post):
                 files = [p for p in files if prints[p] not in notes.values()]
                 total = len(existing) + len(files)
                 expected = expected_files(tmp, sub)
-                partial = total < expected if expected else code != 0
+                # gallery-dl's count includes parts it skips on purpose, such as embeds. Only an error
+                # means something is missing. A page reader exits 0 as long as one file came.
+                failed = code != 0 or sub == "p"
+                partial = failed and (total < expected if expected else code != 0)
                 # Convert the entire post first. Cancelling a later video must not leave an
                 # incomplete post that looks like a duplicate on the next attempt.
                 ready = []
