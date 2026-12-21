@@ -117,6 +117,7 @@ if (( DMG )); then
     rm -rf "$stage" "$dmg"; mkdir -p "$stage"
     cp -R "$APP" "$stage/"
     ln -s /Applications "$stage/Applications"
+    cp scripts/dmg-readme.txt "$stage/How to open Grabbit.txt"
     hdiutil create -quiet -volname "Grabbit $VERSION" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"
     [[ $IDENTITY != - ]] && codesign --force --sign "$IDENTITY" --timestamp "$dmg"
     echo "▸ Built $dmg ($(du -sh "$dmg" | cut -f1))"

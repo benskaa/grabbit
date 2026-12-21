@@ -12,7 +12,7 @@ Point at a post in a feed and that post is saved. Otherwise the page you are on 
 
 **From a DMG** (when a release is available): download the one for your Mac (*Apple silicon* or *Intel*), open it and drag Grabbit to Applications. Everything Grabbit needs is inside. Nothing else to install.
 
-Until the app is notarized by Apple, macOS blocks the first launch. Open it once with right-click → **Open**, or go to System Settings → Privacy & Security and click **Open Anyway**.
+Grabbit isn't signed by Apple, so macOS blocks the first launch. Click **Done**, then go to System Settings → Privacy & Security and click **Open Anyway** next to Grabbit. If macOS still refuses, run `xattr -dr com.apple.quarantine /Applications/Grabbit.app` once. The DMG has the same steps in *How to open Grabbit.txt*.
 
 **From source:**
 ```

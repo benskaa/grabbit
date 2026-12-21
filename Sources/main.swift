@@ -304,6 +304,18 @@ settings.onUpdateTools = { done in
 
 // MARK: Start
 
+// Downloaded copies carry macOS's quarantine mark on every file inside, which can stop Python,
+// ffmpeg and the browser helper from running even after the user chose Open Anyway for Grabbit.
+// The user has trusted the app by opening it, so clear the mark from its own files.
+if getxattr(Bundle.main.bundlePath, "com.apple.quarantine", nil, 0, 0, 0) >= 0 {
+    DispatchQueue.global(qos: .utility).async {
+        let clear = Process()
+        clear.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+        clear.arguments = ["-dr", "com.apple.quarantine", Bundle.main.bundlePath]
+        try? clear.run()
+        clear.waitUntilExit()
+    }
+}
 Notifier.shared.setup()
 // Keep the browser extension and its helper in step with this version of the app.
 BrowserBridge.copyExtension()
