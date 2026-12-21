@@ -3,7 +3,7 @@
 Run as `python3 -I save.py <mode>`, with input on stdin and one line of JSON on stdout.
 
 Modes:
-  url     stdin is text with one post link. Downloads it.
+  url     stdin is text with one link: a post, a picture or video file, or a page. Downloads it.
   png     stdin is a PNG. Saves it.
   doctor  Checks the tools Grabbit needs.
   update  Updates the download tools.
@@ -23,7 +23,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = Path.home() / "Library/Application Support/Grabbit"
@@ -111,6 +111,98 @@ def parse(url):
     return None
 
 
+# ---------------------------------------------------------------- any other site
+
+GENERIC_IMAGE = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"}
+GENERIC_VIDEO = {".mp4", ".mov", ".webm", ".m4v"}
+FROM_PAGE = "#grabbit-from="
+# Some servers refuse downloads that don't look like they come from a browser.
+USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+              "(KHTML, like Gecko) Version/18.2 Safari/605.1.15")
+# What `file --mime-type` says, and the extension to save it with.
+EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif",
+              "image/avif": ".avif", "video/mp4": ".mp4", "video/quicktime": ".mov",
+              "video/webm": ".webm", "video/x-m4v": ".m4v", "video/x-matroska": ".mkv"}
+
+
+def split_page(url):
+    """capture.js adds the page a picture was on as #grabbit-from=<page>. Fragments never reach
+    servers, so it is only for Grabbit. Returns (the link without it, the page or None)."""
+    link, found, page = url.partition(FROM_PAGE)
+    page = unquote(page) if found else ""
+    return link, (page if re.match(r"https?://[^\s]+$", page) else None)
+
+
+def media_kind(path, content_type=None):
+    """"image", "video" or None, from the file name, or else from what the server said it is."""
+    extension = os.path.splitext(path.lower())[1]
+    if extension in GENERIC_IMAGE:
+        return "image"
+    if extension in GENERIC_VIDEO:
+        return "video"
+    kind = (content_type or "").split("/")[0]
+    return kind if kind in ("image", "video") else None
+
+
+def generic(url, content_type=None):
+    """Any https link no site file knows. Returns a post like parse() does, or None.
+    A picture or video file is downloaded as it is. Anything else is a page, for yt-dlp to try.
+    content_type is what the server says the link is, for links whose name doesn't tell."""
+    link, page = split_page(url)
+    u = urlsplit(link)
+    if u.scheme != "https" or not u.hostname:
+        return None
+    bare = link.split("#")[0]
+    host = (page and urlsplit(page).hostname) or u.hostname
+    kind = media_kind(u.path, content_type)
+    return {
+        "site": {"name": HOST_PREFIX.sub("", host.lower()), "key": "Web", "download": {
+            "videoArgs": (["--referer", page] if page else []) + ["--playlist-items", "1"],
+            "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]}},
+        "key": "Web_" + hashlib.sha256(bare.encode()).hexdigest()[:16],
+        "source": page or link,  # Saved as where the file came from.
+        "media": link,
+        "referer": page,
+        "video_url": link,
+        "methods": {"image": ["file"], "video": ["file", "video"]}.get(kind, ["video"]),
+    }
+
+
+def content_type(url, referer=None):
+    """What the server says a link is, like "image/jpeg", or "". Asks for the headers, then
+    for the first byte, since some servers don't answer the first question."""
+    base = (["/usr/bin/curl", "-q", "-sL", "--max-time", "10", "-A", USER_AGENT]
+            + (["-e", referer] if referer else []) + ["-o", "/dev/null", "-w", "%{http_code} %{content_type}"])
+    for ask in (["-I"], ["-r", "0-0"]):
+        try:
+            out = subprocess.run(base + ask + [url], capture_output=True, text=True, timeout=15).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        code, _, kind = out.partition(" ")
+        if code.isdigit() and int(code) < 400 and kind.strip():
+            return kind.split(";")[0].strip().lower()
+    return ""
+
+
+def generic_post(url):
+    """generic(), asking the server what the link is when its name doesn't say."""
+    post = generic(url)
+    if post and post["methods"] == ["video"]:
+        post = generic(url, content_type(post["media"], post["referer"]))
+    return post
+
+
+def name_by_type(folder):
+    """Gives downloaded files the extension of what they really are. Removes anything that is
+    not a picture or video, like the web page a server sends instead of the file."""
+    for path in list(folder.glob("*")):
+        kind = subprocess.check_output(["file", "-b", "--mime-type", str(path)]).decode().strip()
+        if kind in EXTENSIONS:
+            path.rename(path.with_suffix(EXTENSIONS[kind]))
+        else:
+            path.unlink()
+
+
 # ---------------------------------------------------------------- tools
 
 def tool(name):
@@ -163,6 +255,8 @@ FAILURES = [
     ("network", r"timed out|temporary failure|network is unreachable|connection (?:refused|reset|error)|"
                 r"getaddrinfo|name or service|\bssl\b",
      "Could not reach the site. Check your connection."),
+    ("toolarge", r"Maximum file size exceeded", "The file is larger than 2 GB."),
+    ("unsupported", r"Unsupported URL", "Found nothing to save here. Point at a picture or a video."),
 ]
 
 
@@ -294,6 +388,13 @@ def build_commands(post, tmp, config):
             target = Path(tmp) / "img" / Path(post["source"]).name
             target.parent.mkdir()
             commands.append((["/usr/bin/curl", "-q", "-fsS", "-o", str(target), post["source"]], "img"))
+        elif method == "file":
+            # Any other site: one picture or video file. Named by what it is once it has arrived.
+            target = Path(tmp) / "f" / "download"
+            target.parent.mkdir()
+            commands.append((["/usr/bin/curl", "-q", "-fsSL", "--max-filesize", "2G", "-A", USER_AGENT]
+                             + (["-e", post["referer"]] if post.get("referer") else [])
+                             + ["-o", str(target), post["media"]], "f"))
         elif method == "gallery":
             base = gallery_command()
             if base is None:
@@ -340,6 +441,8 @@ def download(post):
                               reason="timeout")
             except OSError:
                 continue
+            if sub == "f":
+                name_by_type(Path(tmp) / sub)
             files = sorted(p for p in (Path(tmp) / sub).glob("*") if p.is_file()
                            and p.suffix.lower() in MEDIA and p.stat().st_size > 0)
             if sub == "img" and files and not subprocess.check_output(
@@ -363,7 +466,7 @@ def download(post):
 
 def save_link(url):
     try:
-        post = parse(url)
+        post = parse(url) or generic_post(url)
     except ValueError:
         return result(False, "That is not a valid link.", reason="invalid")
     if not post:
@@ -410,7 +513,7 @@ def doctor():
 
     add("Python", sys.version.split()[0] if sys.executable else None, "xcode-select --install")
     ytdlp = ytdlp_command()
-    add("yt-dlp", version_of(ytdlp) if ytdlp else None, "brew install yt-dlp    (downloads video from YouTube, Vimeo and Reddit.)")
+    add("yt-dlp", version_of(ytdlp) if ytdlp else None, "brew install yt-dlp    (downloads video from YouTube, Vimeo, Reddit and other sites.)")
     gallery = gallery_command()
     add("gallery-dl", version_of(gallery) if gallery else None, "brew install gallery-dl    (downloads images from Instagram, X, Pinterest and Behance.)")
     ffmpeg = tool("ffmpeg")
@@ -464,7 +567,7 @@ def main(mode, data=b""):
         return save_image(data)
     urls = re.findall(r'https://[^\s<>"]+', data.decode(errors="replace"))
     if len(urls) != 1:
-        return result(False, "Copy one post link at a time.", reason="invalid")
+        return result(False, "Copy one link at a time.", reason="invalid")
     return save_link(urls[0].rstrip(".,)"))
 
 

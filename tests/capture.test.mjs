@@ -81,4 +81,77 @@ test("Links to other sites are ignored", () => {
 
 test("Pages Grabbit doesn't know give nothing", () => {
     assert.equal(run("https://example.com/p/ABC123/", "<div id=x></div>", "#x"), "")
+    assert.equal(run("https://example.com/a", "<p id=x>Just some text</p>", "#x"), "")
+    assert.equal(run("https://example.com/a", "<a id=x href='/about'>About</a>", "#x"), "")
+})
+
+// Any other site: the picture or video under the pointer, with the page added for the Referer.
+const PAGE = "https://example.com/story/1"
+const FROM = "#grabbit-from=" + encodeURIComponent(PAGE)
+
+test("Any site: the largest picture in a srcset", () => {
+    const html = `<img id=x src="/s.jpg" srcset="/s.jpg 320w, https://cdn.example.net/l.jpg?w=1600,q=80 1600w, /m.jpg 800w">`
+    assert.equal(run(PAGE + "#comments", html, "#x"), "https://cdn.example.net/l.jpg?w=1600,q=80" + FROM)
+    const dense = `<img id=x src="/a.jpg" srcset="/a@2x.jpg 2x, /a@3x.jpg 3x">`
+    assert.equal(run(PAGE, dense, "#x"), "https://example.com/a@3x.jpg" + FROM)
+})
+
+test("Any site: a <picture> with sources, a lazy picture, and icons", () => {
+    const picture = `<picture><source type="image/avif" srcset="/big.avif 2000w, /small.avif 400w">
+        <img id=x src="/fallback.jpg"></picture>`
+    assert.equal(run(PAGE, picture, "#x"), "https://example.com/big.avif" + FROM)
+    const lazy = `<img id=x src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/real.webp">`
+    assert.equal(run(PAGE, lazy, "#x"), "https://example.com/real.webp" + FROM)
+    assert.equal(run(PAGE, `<img id=x src="/icon.png" width="16" height="16">`, "#x"), "")
+    assert.equal(run(PAGE, `<img id=x src="blob:https://example.com/1">`, "#x"), "")
+})
+
+test("Any site: a background picture on the element or a parent", () => {
+    const html = `<div style="background-image: url('/hero.jpg')"><span id=x>Title</span></div>`
+    assert.equal(run(PAGE, html, "#x"), "https://example.com/hero.jpg" + FROM)
+})
+
+test("Any site: a link to a video or picture file", () => {
+    const html = `<a href="https://files.example.org/clip.mp4"><span id=x>Download</span></a>`
+    assert.equal(run(PAGE, html, "#x"), "https://files.example.org/clip.mp4" + FROM)
+    // The link is often the full size of the picture inside it.
+    const full = `<a href="/full.JPG"><img id=x src="/thumb.jpg"></a>`
+    assert.equal(run(PAGE, full, "#x"), "https://example.com/full.JPG" + FROM)
+})
+
+test("Any site: a video file, or the page when the video streams", () => {
+    assert.equal(run(PAGE, `<video id=x src="/v.webm"></video>`, "#x"), "https://example.com/v.webm" + FROM)
+    assert.equal(run(PAGE, `<video id=x><source src="/v.mp4" type="video/mp4"></video>`, "#x"),
+        "https://example.com/v.mp4" + FROM)
+    assert.equal(run(PAGE, `<video id=x src="blob:https://example.com/1"></video>`, "#x"), PAGE)
+    // The controls of a player are on top of the video.
+    const player = `<div class=player><video src="blob:https://example.com/1"></video><button id=x>Play</button></div>`
+    assert.equal(run(PAGE, player, "#x"), PAGE)
+})
+
+test("Known sites keep their own rules, and fall back to the picture under the pointer", () => {
+    const tweet = `<article data-testid="tweet"><img id=x src="https://pbs.twimg.com/media/a.jpg">
+        <a href="/user/status/111"><time>1h</time></a></article>`
+    assert.equal(run("https://x.com/home", tweet, "#x"), "https://x.com/user/status/111")
+    const banner = `<img id=x src="https://pbs.twimg.com/profile_banners/1/1500x500">`
+    assert.equal(run("https://x.com/user", banner, "#x"),
+        "https://pbs.twimg.com/profile_banners/1/1500x500#grabbit-from=" + encodeURIComponent("https://x.com/user"))
+    // A streamed video on a known site's non-post page gives nothing, not that page.
+    assert.equal(run("https://www.youtube.com/", `<video id=x src="blob:https://www.youtube.com/1"></video>`, "#x"), "")
+})
+
+test("Any site: a picture under a layer on top of it, with a fake layout", () => {
+    const html = `<div class=card><img id=photo src="/photo.jpg"><div id=shade></div></div>
+        <div id=page><img id=small src="/small.jpg"></div>`
+    const dom = new JSDOM(html, { url: PAGE })
+    const { document, location } = dom.window
+    const boxes = { photo: [0, 0, 400, 300], shade: [0, 0, 400, 300], page: [0, 0, 1200, 3000], small: [500, 1400, 200, 200] }
+    for (const [id, [left, top, width, height]] of Object.entries(boxes)) {
+        document.getElementById(id).getBoundingClientRect = () => ({ left, top, width, height })
+    }
+    document.elementsFromPoint = (x, y) => Object.entries(boxes)
+        .filter(([, [l, t, w, h]]) => x >= l && x <= l + w && y >= t && y <= t + h).map(([id]) => document.getElementById(id))
+    assert.equal(resolve(sites, location, document, document.getElementById("shade")), "https://example.com/photo.jpg" + FROM)
+    // A big box with a small picture in its middle is not that picture.
+    assert.equal(resolve(sites, location, document, document.getElementById("page")), "")
 })

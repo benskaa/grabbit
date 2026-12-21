@@ -31,5 +31,6 @@
   {"url": "https://www.behance.net/gallery/117073485", "key": "Behance_117073485", "canonical": "https://www.behance.net/gallery/117073485"},
   {"url": "https://www.behance.net/search/projects", "key": null},
   {"url": "http://www.instagram.com/p/ABC123/", "key": null},
-  {"url": "https://example.com/p/ABC123/", "key": null}
+  {"url": "https://example.com/p/ABC123/", "key": null},
+  {"url": "https://cdn.example.com/photos/a.jpg", "key": null}
 ]
