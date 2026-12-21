@@ -94,13 +94,14 @@ final class History {
         } catch { needsBackup = true }
     }
 
-    /// Adds a grab at the top. The same files again move their entry to the top instead.
+    /// Adds a grab at the top. The same files again move their entry to the top instead. So do more
+    /// files that include them, when the rest of a post came through later.
     func record(files: [String], page: String?, site: String?, account: String?, date: Date = Date()) {
         guard !files.isEmpty else { return }
         var grab = Grab(id: UUID().uuidString, date: date, files: files, page: page, site: site, account: account)
         let paths = Set(files)
-        if let index = grabs.firstIndex(where: { Set($0.files) == paths }) {
-            let old = grabs.remove(at: index)
+        if let old = grabs.first(where: { Set($0.files).isSubset(of: paths) }) {
+            grabs.removeAll { Set($0.files).isSubset(of: paths) }
             grab.id = old.id
             grab.page = page ?? old.page
             grab.site = site ?? old.site

@@ -1,0 +1,41 @@
+# Development
+
+## From source
+
+```
+git clone https://github.com/wiltrus/grabbit.git
+cd grabbit
+./install.sh
+```
+
+This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts it in `~/Applications`. It needs Xcode's command-line tools (`xcode-select --install`). Run it again to update. Your settings are kept.
+
+## Tests and builds
+
+```
+python3 -I -m unittest discover -s tests     # link rules, downloads with stand-ins, updates, extension build
+python3 -I scripts/live-check.py --no-login  # real downloads into a temporary folder (needs Python 3.11+)
+cd tests && npm install && npm test          # the pointer logic, on small fake pages
+scripts/build-app.sh --no-tools              # quick build into build/Grabbit.app
+scripts/build-app.sh                         # build with all tools bundled
+scripts/clean-mac-check.sh                   # bundled tools with an empty home; LIVE=1 adds real downloads
+scripts/check-engine.sh                      # the app's side of progress and Cancel, settings and history
+scripts/render-previews.sh                   # every window and the menu-bar icon offscreen, and a check of the keys
+scripts/readme-images.sh                     # the README's pictures, from the previews (needs ffmpeg)
+```
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `Sources/` | The Swift menu-bar app |
+| `Host/` | `grabbit-host`, the small helper browsers start to talk to the app |
+| `extension/` | The browser extension. `scripts/build-extension.py` adds the rules from `capture.js` and `sites/` |
+| `save.py` | The download engine |
+| `capture.js` | Finds the post under the pointer. Shared by Aside and the extension |
+| `sites/` | One file per site, see [adding a site](adding-a-site.md) |
+| `scripts/` | Build, release and notarization |
+
+## Releases
+
+`scripts/release.sh` builds one DMG per processor type into `build/`. With an Apple Developer ID it also signs and notarizes them (see `scripts/notarize.sh`). It never publishes anything. The exact versions of the bundled tools, with checksums, are in `scripts/tools.json`.

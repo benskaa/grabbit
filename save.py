@@ -46,6 +46,8 @@ if not BUNDLED:
 os.environ["PATH"] = ":".join([*paths, "/usr/bin", "/bin"])
 MEDIA = {".jpg", ".jpeg", ".webp", ".png", ".gif", ".avif", ".mp4", ".webm", ".mov", ".mkv", ".m4v"}
 IDLE_SECONDS = 15
+# The app stops an update after 600 s (main.swift), so update() gives up before that.
+UPDATE_SECONDS = 540
 # YouTube has to fetch the player and run its scripts before writing the first byte.
 YOUTUBE_START_SECONDS = 45
 HOST_PREFIX = re.compile(r"^(?:www|mobile|old|new|m)\.")
@@ -541,6 +543,48 @@ def already_saved(folder, key):
                   if p.suffix.lower() in MEDIA and p.is_file() and p.stat().st_size and matches(p))
 
 
+# ---------------------------------------------------------------- posts that only partly came through
+
+# The files of such a post carry this note: the fingerprint of the download each was made from.
+# A later grab then fetches the post again, and keeps what isn't here yet.
+PARTIAL = "no.wiltrus.grabbit.partial"
+
+
+def fingerprint(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def note(path, *args):
+    """Runs xattr on a file's PARTIAL note: -w with a value, -p or -d. What -p printed, or None."""
+    run = subprocess.run(["/usr/bin/xattr", args[0], PARTIAL, *args[1:], str(path)],
+                         capture_output=True, text=True, errors="replace")
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def expected_files(tmp, sub):
+    """How many files the post has, when the downloader that ran said so. 0 when it didn't."""
+    if sub == "p":
+        paths = [Path(tmp) / "expected"]
+    elif sub == "g":
+        paths = (Path(tmp) / "g").glob("*.json")
+    else:
+        return 0
+    found = 0
+    for path in paths:
+        try:
+            data = json.loads(path.read_text(errors="replace"))
+        except (OSError, ValueError):
+            continue
+        count = data.get("count") if isinstance(data, dict) else data
+        if isinstance(count, int):
+            found = max(found, count)
+    return found
+
+
 # Why a download failed, from what the downloader printed. The first match wins.
 FAILURES = [
     ("drm", r"DRM", "This video is DRM protected, so it can't be downloaded."),
@@ -1017,6 +1061,8 @@ def page_main(args):
     if not items:
         print("Found no pictures or videos in this post", file=sys.stderr)
         return 1
+    # For download(), to see whether all of them came.
+    (folder.parent / "expected").write_text(str(len(items)))
     saved = 0
     for i, links in enumerate(items, 1):
         target = folder / f"{i:03}"
@@ -1081,7 +1127,8 @@ def download(post):
     key, source, name = post["key"], post["source"], post["site"]["name"]
     about = {"page": source, "site": name}
     existing = already_saved(ROOT, key)
-    if existing:
+    notes = {p: note(p, "-p") for p in existing}
+    if existing and not any(notes.values()):
         return result(True, f"Already in {ROOT.name}", existing, **about)
     config = load_config()
     errors = []
@@ -1123,18 +1170,27 @@ def download(post):
                 continue
             if files:
                 account = account_from(tmp, sub)
+                # Files that are here from last time, when only part of the post came through.
+                prints = {p: fingerprint(p) for p in files}
+                files = [p for p in files if prints[p] not in notes.values()]
+                total = len(existing) + len(files)
+                expected = expected_files(tmp, sub)
+                partial = total < expected if expected else code != 0
                 # Convert the entire post first. Cancelling a later video must not leave an
                 # incomplete post that looks like a duplicate on the next attempt.
                 ready = []
                 for i, p in enumerate(files, 1):
+                    downloaded = prints[p]
                     converted = Path(tmp) / f"converted-{i}.mp4"
                     if config.get("quality", "compatible") == "compatible" and needs_conversion(p):
                         tell(STAGE, "convert")
                         compatible_copy(p, converted)
                         p = converted
+                    if partial:
+                        note(p, "-w", downloaded)
                     ready.append(p)
                 saved = []
-                number = 0
+                number = max((int(p.stem.rsplit("_", 1)[1]) for p in existing), default=0)
                 with defer_stop(committing=True):
                     for p in ready:
                         # On a case-insensitive volume, IG_Abc and IG_abc can collide.
@@ -1146,7 +1202,17 @@ def download(post):
                                 break
                         publish(p, dest, source)
                         saved.append(dest)
-                return result(True, f"Saved {len(saved)} from {name} to {ROOT.name}", saved,
+                    if not partial:
+                        for p, noted in notes.items():
+                            if noted:
+                                note(p, "-d")
+                if partial:
+                    count = f"{total} of {expected}" if expected else str(total)
+                    missed = "" if expected else " Some files didn't come through."
+                    return result(True, f"Saved {count} from {name} to {ROOT.name}.{missed} "
+                                        "Grab it again to try the rest.",
+                                  existing + saved, reason="partial", account=account, **about)
+                return result(True, f"Saved {total} from {name} to {ROOT.name}", existing + saved,
                               account=account, **about)
     if cookie_problem:
         errors.insert(0, cookie_problem)
@@ -1229,12 +1295,31 @@ def doctor():
 
 
 @contextmanager
-def tool_lock(mode):
-    """Downloads can share the tools, but an update must not replace them mid-import."""
+def tool_lock(mode, deadline=None):
+    """Downloads can share the tools, but an update must not replace them mid-import.
+    Raises BlockingIOError if the lock isn't free by the deadline."""
     SUPPORT.mkdir(parents=True, exist_ok=True)
     with (SUPPORT / "vendor.lock").open("a") as lock:
-        fcntl.flock(lock, mode)
+        while deadline is not None:
+            try:
+                fcntl.flock(lock, mode | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(1)
+        else:
+            fcntl.flock(lock, mode)
         yield
+
+
+def solver_requirement(folder):
+    """The yt-dlp-ejs that the yt-dlp in this folder was made for, as pip writes it."""
+    for metadata in folder.glob("yt_dlp-*.dist-info/METADATA"):
+        m = re.search(r"^Requires-Dist: yt-dlp-ejs *(==[\w.]+)", metadata.read_text(errors="replace"), re.M)
+        if m:
+            return "yt-dlp-ejs" + m[1]
+    return "yt-dlp-ejs"
 
 
 def update():
@@ -1244,27 +1329,44 @@ def update():
         return result(False, "This build uses separate downloads. Get the full Grabbit app to update them.")
     if not (ytdlp_command() and gallery_command()) or (BUNDLED and not (tool("ffmpeg") and youtube_ready())):
         return result(False, REINSTALL, reason="tool")
+    deadline = time.monotonic() + UPDATE_SECONDS
     before = downloader_versions()
     SUPPORT.mkdir(parents=True, exist_ok=True)
     fresh = SUPPORT / "vendor.new"
     shutil.rmtree(fresh, ignore_errors=True)
-    # pip compiles the copies it installs, so they start as fast as the ones inside the app.
-    # -B: pip itself must not write bytecode into the app.
-    run = subprocess.run([sys.executable, "-IB", "-m", "pip", "install", "--upgrade", "--quiet",
-                          "--disable-pip-version-check", "--target", str(fresh),
-                          "yt-dlp", "yt-dlp-ejs", "mutagen", "certifi", "gallery-dl"],
-                         capture_output=True, text=True, timeout=600)
-    if run.returncode != 0 or not (fresh / "yt_dlp").is_dir() or not (fresh / "gallery_dl").is_dir():
+
+    def pip(*packages):
+        # pip compiles the copies it installs, so they start as fast as the ones inside the app.
+        # -B: pip itself must not write bytecode into the app.
+        return subprocess.run([sys.executable, "-IB", "-m", "pip", "install", "--upgrade", "--quiet",
+                               "--disable-pip-version-check", "--target", str(fresh), *packages],
+                              capture_output=True, text=True, timeout=max(1, deadline - time.monotonic()))
+
+    try:
+        run = pip("yt-dlp", "mutagen", "certifi", "gallery-dl")
+        if run.returncode == 0:
+            run = pip(solver_requirement(fresh))
+        errors = run.stderr if run.returncode else ""
+        failed = run.returncode != 0
+    except subprocess.TimeoutExpired:
+        errors, failed = "timed out", True
+    if failed or not (fresh / "yt_dlp").is_dir() or not (fresh / "gallery_dl").is_dir():
         shutil.rmtree(fresh, ignore_errors=True)
-        reason, message = explain([run.stderr], [])
+        reason, message = explain([errors], [])
         return result(False, "Update failed. " + (message if reason == "network" else "Try again later."),
                       reason="update")
     old = SUPPORT / "vendor.old"
     shutil.rmtree(old, ignore_errors=True)
-    with tool_lock(fcntl.LOCK_EX), defer_stop():
-        if (SUPPORT / "vendor").exists():
-            (SUPPORT / "vendor").rename(old)
-        fresh.rename(SUPPORT / "vendor")
+    try:
+        with tool_lock(fcntl.LOCK_EX, deadline), defer_stop():
+            if (SUPPORT / "vendor").exists():
+                (SUPPORT / "vendor").rename(old)
+            fresh.rename(SUPPORT / "vendor")
+    except BlockingIOError:
+        # A long download is using the tools. Without the stamp, the app tries again within a day.
+        shutil.rmtree(fresh, ignore_errors=True)
+        (SUPPORT / "last-update").unlink(missing_ok=True)
+        return result(True, "Still downloading. The tools will update later.")
     shutil.rmtree(old, ignore_errors=True)
     (SUPPORT / "last-update").write_text(str(int(time.time())))
     after = downloader_versions()

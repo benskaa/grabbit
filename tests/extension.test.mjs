@@ -1,17 +1,19 @@
 // Builds the browser extension and runs its page script on small fake pages.
-import { test } from "node:test"
+import { after, test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import vm from "node:vm"
 import { JSDOM } from "jsdom"
 
 const root = new URL("..", import.meta.url).pathname
-const out = join(mkdtempSync(join(tmpdir(), "grabbit-ext-")), "extension")
+const temp = mkdtempSync(join(tmpdir(), "grabbit-ext-"))
+after(() => rmSync(temp, { recursive: true, force: true }))
+const out = join(temp, "extension")
 execFileSync("python3", ["-I", root + "scripts/build-extension.py", out])
-const firefox = join(mkdtempSync(join(tmpdir(), "grabbit-ext-")), "extension-firefox")
+const firefox = join(temp, "extension-firefox")
 execFileSync("python3", ["-I", root + "scripts/build-extension.py", "--firefox", firefox])
 const core = readFileSync(join(out, "generated/core.js"), "utf8")
 const sites = readFileSync(join(out, "generated/sites.js"), "utf8")

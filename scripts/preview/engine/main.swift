@@ -102,6 +102,31 @@ func checkStorage() throws {
     history.prune { scanned = true }
     wait(5) { scanned }
     check(scanned && history.grabs.map(\.account) == ["a"], "only missing files are pruned")
+
+    // The rest of a post that only partly came through replaces its entry, and leaves other posts.
+    let posts = History(file: root.appendingPathComponent("posts.json"), grabs: [])
+    posts.record(files: ["/x/other.jpg"], page: nil, site: nil, account: nil)
+    posts.record(files: ["/x/1.jpg", "/x/2.jpg"], page: "https://example.com/p", site: "Example", account: nil)
+    let id = posts.grabs[0].id
+    posts.record(files: ["/x/1.jpg", "/x/2.jpg", "/x/3.jpg"], page: nil, site: nil, account: nil)
+    check(posts.grabs.map(\.files.count) == [3, 1] && posts.grabs[0].id == id && posts.grabs[0].site == "Example",
+          "a post that is completed later has one entry")
+
+    // save.py reads these names from config.json.
+    let shared = root.appendingPathComponent("shared.json")
+    let written = Config(file: shared)
+    written.folder = root
+    written.naming = "account-date"
+    written.quality = "best"
+    written.cookiesFrom = "firefox"
+    written.save()
+    let keys = try JSONSerialization.jsonObject(with: Data(contentsOf: shared)) as? [String: Any]
+    check(keys?["folder"] as? String == root.path && keys?["naming"] as? String == "account-date"
+          && keys?["quality"] as? String == "best" && keys?["cookiesFrom"] as? String == "firefox",
+          "settings are saved under the names save.py reads")
+    let read = Config(file: shared)
+    check(read.naming == "account-date" && read.quality == "best" && read.cookiesFrom == "firefox",
+          "settings come back after a restart")
 }
 try checkStorage()
 

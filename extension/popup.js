@@ -12,7 +12,7 @@ function render(state) {
     if (state?.connected) {
         status.className = "status ok"
         title.textContent = "Connected to Grabbit"
-        detail.textContent = "Point at a post and press Grabbit's shortcut (⌃⌥S unless you changed it)."
+        detail.textContent = "Point at a picture or video and press Grabbit's shortcut (⌃⌥S unless you changed it)."
         retry.hidden = true
         return
     }
@@ -47,7 +47,7 @@ allow.addEventListener("click", () => {
     ext.permissions.request(ALL_SITES).then(refresh, refresh)
 })
 retry.addEventListener("click", () => {
-    title.textContent = "Connecting …"
+    title.textContent = "Connecting…"
     ext.runtime.sendMessage("reconnect").finally(() => setTimeout(refresh, 800))
 })
 refresh()
