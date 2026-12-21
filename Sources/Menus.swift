@@ -2,12 +2,14 @@ import AppKit
 
 /// The Save To and Recent submenus of the menu-bar menu. Rebuilt each time the menu opens.
 enum Menus {
-    /// Recent folders, the current one checked, then Choose Folder … and Clear List.
+    /// Recent folders, the current one checked, then Choose Folder … and Open in Finder.
     /// Each folder item carries its URL as representedObject.
     static func fillSaveTo(_ menu: NSMenu, folders: [URL], current: URL, target: AnyObject,
-                           pick: Selector, choose: Selector, clear: Selector) {
+                           pick: Selector, choose: Selector, open: Selector) {
         menu.removeAllItems()
-        let list = folders.contains(where: { same($0, current) }) ? folders : [current] + folders
+        // Folders that are gone, or on a drive that isn't connected, stay out until they're back.
+        let list = (folders.contains(where: { same($0, current) }) ? folders : [current] + folders)
+            .filter { same($0, current) || FileManager.default.fileExists(atPath: $0.path) }
         let names = list.map { $0.lastPathComponent }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for (index, folder) in list.enumerated() {
@@ -22,7 +24,6 @@ enum Menus {
             item.state = same(folder, current) ? .on : .off
             item.toolTip = folder.path.replacingOccurrences(of: home, with: "~", options: .anchored)
             let exists = FileManager.default.fileExists(atPath: folder.path)
-            item.isEnabled = exists || same(folder, current)
             let icon = (exists ? NSWorkspace.shared.icon(forFile: folder.path) : NSImage(named: NSImage.folderName)?.copy() as? NSImage)
                 ?? NSImage()
             icon.size = NSSize(width: 16, height: 16)
@@ -31,9 +32,8 @@ enum Menus {
         menu.addItem(.separator())
         let choose = menu.addItem(withTitle: "Choose Folder \u{2026}", action: choose, keyEquivalent: "")
         choose.target = target
-        let clear = menu.addItem(withTitle: "Clear List", action: clear, keyEquivalent: "")
-        clear.target = target
-        clear.isEnabled = list.count > 1
+        let open = menu.addItem(withTitle: "Open in Finder", action: open, keyEquivalent: "")
+        open.target = target
     }
 
     /// The last grabs. Each item carries its Grab's files as representedObject.

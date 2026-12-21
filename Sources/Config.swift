@@ -77,11 +77,6 @@ final class Config {
         recentFolders = Array(recentFolders.prefix(Config.maxRecentFolders))
     }
 
-    /// Forgets every recent folder but the current one.
-    func clearRecentFolders() {
-        recentFolders = folder.map { [$0] } ?? []
-    }
-
     func save() {
         // Keep keys this version doesn't know about.
         var json = (try? Data(contentsOf: Config.file))

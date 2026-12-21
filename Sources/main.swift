@@ -19,7 +19,6 @@ item.menu = menu
 let resources = Bundle.main.resourcePath!
 let worker = DispatchQueue(label: "grabbit")
 var pending = 0
-var lastSaved: [String] = []
 var revision = 0
 var updateProgress: String?
 /// How far the running download is, in percent, when the downloader says. "convert" while a video
@@ -118,14 +117,8 @@ class Actions: NSObject {
     var capturing = false
 
     @objc func openFolder() { NSWorkspace.shared.open(Config.shared.saveFolder) }
-    @objc func showLast() {
-        let urls = lastSaved.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-        if urls.isEmpty { NSSound.beep() } else { NSWorkspace.shared.activateFileViewerSelecting(urls) }
-    }
     @objc func openSettings() { SettingsWindow.shared.show() }
     @objc func quit() { app.terminate(nil) }
-
-    @objc func updateTools() { SettingsWindow.shared.onUpdateTools {} }
 
     func capture() {
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -134,12 +127,12 @@ class Actions: NSObject {
             return
         }
         guard front == "at.studio.AsideBrowser" else {
-            show("Press the shortcut in your browser, or use Save copied link", "Open a browser")
+            show("Press the shortcut in your browser, or copy a link and choose Save from Clipboard", "Open a browser")
             NSSound.beep()
             return
         }
         guard FileManager.default.isExecutableFile(atPath: asideCLI.path), let script = captureScript() else {
-            show("Aside's command-line tool is missing. Use Save copied link", "Aside?")
+            show("Aside's command-line tool is missing. Copy the link and choose Save from Clipboard", "Aside?")
             NSSound.beep()
             return
         }
@@ -202,13 +195,11 @@ class Actions: NSObject {
                 show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), "!")
                 NSSound.beep()
             case .noAnswer:
-                show(Quips.say("noAnswer", "Choose Set up browser extension in the menu."), "Set up")
+                show(Quips.say("noAnswer", "Open Settings and click Set up next to Browser."), "Set up")
                 NSSound.beep()
             }
         }
     }
-
-    @objc func setupBrowser() { BrowserBridge.showSetup() }
 
     // MARK: Cancel
 
@@ -253,11 +244,6 @@ class Actions: NSObject {
         if panel.runModal() == .OK, let url = panel.url { useFolder(url) }
     }
 
-    @objc func clearFolders() {
-        Config.shared.clearRecentFolders()
-        Config.shared.save()
-    }
-
     /// save.py reads the folder from config.json on every run, so the next grab goes there.
     func useFolder(_ folder: URL) {
         Config.shared.folder = folder
@@ -266,25 +252,19 @@ class Actions: NSObject {
         show("Saving to \(folder.lastPathComponent)", "→")
     }
 
+    /// Saves the copied link, or the copied picture when there is no link.
     @objc func save() {
-        guard let data = linkData(NSPasteboard.general) else {
-            show("Copy the post link first", "Copy link")
-            NSSound.beep()
-            return
-        }
-        enqueue(data, mode: "url", link: nil)
-    }
-
-    @objc func saveImage() {
         let clip = NSPasteboard.general
-        guard let png = clip.data(forType: .png) ?? clip.data(forType: .tiff).flatMap({
+        if let data = linkData(clip) {
+            enqueue(data, mode: "url", link: nil)
+        } else if let png = clip.data(forType: .png) ?? clip.data(forType: .tiff).flatMap({
             NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:])
-        }) else {
-            show("Copy an image first", "?")
+        }) {
+            enqueue(png, mode: "png", link: nil)
+        } else {
+            show("Copy a link or a picture first", "?")
             NSSound.beep()
-            return
         }
-        enqueue(png, mode: "png", link: nil)
     }
 
     /// Downloads running or waiting, for Cancel.
@@ -334,8 +314,6 @@ class Actions: NSObject {
             let joke = (ok && reason != "already") ? nil : Quips.line(ok ? reason : reason ?? "failed")
             show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? "✓" : "!")
             if ok {
-                lastSaved = files
-                showLastItem.isEnabled = !files.isEmpty
                 History.shared.record(files: files,
                                       page: answer["page"] as? String ?? link,
                                       site: answer["site"] as? String ?? (mode == "png" ? "Copied image" : nil),
@@ -358,11 +336,7 @@ func add(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem 
 let cancelItem = add("Cancel Download", #selector(Actions.cancel), key: ".")
 cancelItem.isHidden = true
 menu.addItem(.separator())
-_ = add("Save copied link", #selector(Actions.save))
-_ = add("Save copied image", #selector(Actions.saveImage))
-let showLastItem = add("Show last saved in Finder", #selector(Actions.showLast))
-showLastItem.isEnabled = false
-_ = add("Open save folder", #selector(Actions.openFolder))
+_ = add("Save from Clipboard", #selector(Actions.save))
 
 /// Fills the Save To and Recent submenus each time one opens.
 final class SubmenuFiller: NSObject, NSMenuDelegate {
@@ -373,7 +347,7 @@ final class SubmenuFiller: NSObject, NSMenuDelegate {
         if menu === saveTo {
             Menus.fillSaveTo(menu, folders: Config.shared.recentFolders, current: Config.shared.saveFolder,
                              target: actions, pick: #selector(Actions.pickFolder(_:)),
-                             choose: #selector(Actions.chooseFolder), clear: #selector(Actions.clearFolders))
+                             choose: #selector(Actions.chooseFolder), open: #selector(Actions.openFolder))
         } else if menu === recent {
             Menus.fillRecent(menu, grabs: History.shared.recent(5), target: actions,
                              reveal: #selector(Actions.revealGrab(_:)), showAll: #selector(Actions.showHistory))
@@ -387,15 +361,11 @@ func addSubmenu(_ submenu: NSMenu) {
     let entry = menu.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "")
     entry.submenu = submenu
 }
-addSubmenu(submenus.saveTo)
-menu.addItem(.separator())
-_ = add("History …", #selector(Actions.showHistory), key: "y")
 addSubmenu(submenus.recent)
+addSubmenu(submenus.saveTo)
 menu.addItem(.separator())
 _ = add("Settings …", #selector(Actions.openSettings), key: ",")
 let updateItem = menu.addItem(withTitle: "Check for Updates …", action: #selector(Updater.performUpdate), keyEquivalent: "")
-_ = add("Set up browser extension …", #selector(Actions.setupBrowser))
-_ = add("Update download tools", #selector(Actions.updateTools))
 menu.addItem(.separator())
 _ = add("Quit Grabbit", #selector(Actions.quit), key: "q")
 statusLine.title = updateProgress ?? idleTitle()

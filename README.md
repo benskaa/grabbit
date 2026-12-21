@@ -11,7 +11,7 @@ Point at a post in a feed and that post is saved. Otherwise the page you are on 
 What was grabbed gets a thin outline in the page for half a second. While a video downloads, the menu bar shows how far it is (↓ 42%). **Cancel Download** in the menu stops it.
 
 ## History and folders
-- **History …** (⌘Y in the menu) shows everything Grabbit saved, newest first, with the site, the account and the date. Search by site, account or file name. Drag a thumbnail into Finder, Premiere or Photoshop to use the file. Double-click opens it, Space shows it in Quick Look. Right-click to show it in Finder, open the post it came from, copy a credit line (*Photo: @natgeo / Instagram*) or remove it from the history. The history keeps the last 500 grabs and forgets files you have deleted.
+- **History** (**Recent** → **Show All History …** in the menu) shows everything Grabbit saved, newest first, with the site, the account and the date. Search by site, account or file name. Drag a thumbnail into Finder, Premiere or Photoshop to use the file. Double-click opens it, Space shows it in Quick Look. Right-click to show it in Finder, open the post it came from, copy a credit line (*Photo: @natgeo / Instagram*) or remove it from the history. The history keeps the last 500 grabs and forgets files you have deleted.
 - **Recent** in the menu shows the last five. Click one to show it in Finder.
 - **Save To** in the menu switches between the folders you have saved to lately, one per project. The next grab goes to the folder with the check mark.
 
@@ -31,17 +31,17 @@ This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts i
 
 ## Updating
 
-Grabbit checks GitHub daily. Click the notification to update and restart, or choose **Check for Updates** in Settings or the menu bar. Grabbit verifies the disk image against the checksum in the same release. **Update download tools** updates the downloaders separately.
+Grabbit checks GitHub daily. Click the notification to update and restart, or choose **Check for Updates** in Settings or the menu bar. Grabbit verifies the disk image against the checksum in the same release. **Update download tools** in Settings updates the downloaders separately.
 
 ## Browsers
 
 | Browser | What Grabbit saves | Setup |
 |---|---|---|
-| Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Set up browser extension …** |
-| Firefox (also Developer Edition, Nightly) | The post under the pointer | Menu-bar icon → **Set up browser extension …** with Firefox in front. The add-on isn't signed by Mozilla yet, so release Firefox only loads it as a temporary add-on, which is gone after a restart. Developer Edition and Nightly can install it for good with `xpinstall.signatures.required` set to `false`. Without the add-on Grabbit can't see Firefox at all |
+| Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Settings …** → **Set up …** |
+| Firefox (also Developer Edition, Nightly) | The post under the pointer | Menu-bar icon → **Settings …** → **Set up …** → **Firefox**. The add-on isn't signed by Mozilla yet, so release Firefox only loads it as a temporary add-on, which is gone after a restart. Developer Edition and Nightly can install it for good with `xpinstall.signatures.required` set to `false`. Without the add-on Grabbit can't see Firefox at all |
 | Safari | The page in front | None. macOS asks once if Grabbit may read Safari's address |
 | Aside | The post under the pointer | None. Needs Aside's command-line tool |
-| Any other app | A copied link or image | Menu-bar icon → **Save copied link** / **Save copied image** |
+| Any other app | A copied link or image | Menu-bar icon → **Save from Clipboard** |
 
 The extension only talks to the Grabbit app on your Mac. It reads the page when you press the shortcut, never otherwise, and sends nothing anywhere else.
 

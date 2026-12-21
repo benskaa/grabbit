@@ -169,7 +169,7 @@ do {
 final class Target: NSObject {
     @objc func pick(_ sender: Any?) {}
     @objc func choose(_ sender: Any?) {}
-    @objc func clear(_ sender: Any?) {}
+    @objc func open(_ sender: Any?) {}
     @objc func reveal(_ sender: Any?) {}
     @objc func all(_ sender: Any?) {}
 }
@@ -179,7 +179,7 @@ let folders = ["Documents/Grabbit", "Desktop", "Documents/Grabbit Refs 2", "Pict
     + [samples, samples.deletingLastPathComponent().appendingPathComponent("Grabbit")]
 let saveTo = NSMenu()
 Menus.fillSaveTo(saveTo, folders: folders, current: samples, target: target,
-                 pick: #selector(Target.pick), choose: #selector(Target.choose), clear: #selector(Target.clear))
+                 pick: #selector(Target.pick), choose: #selector(Target.choose), open: #selector(Target.open))
 let recent = NSMenu()
 Menus.fillRecent(recent, grabs: Array(history.grabs.prefix(5)), target: target,
                  reveal: #selector(Target.reveal), showAll: #selector(Target.all))
