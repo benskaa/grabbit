@@ -169,7 +169,7 @@ class Actions: NSObject {
                 self.capturing = false
                 guard let link = result else {
                     show(failed ? Quips.say("noAnswer", "Aside isn't answering. Is it running?")
-                                : Quips.say("nothing", "Point right at the picture or video."), "💨")
+                                : Quips.say("nothing", "Point right at the picture or video."), "!")
                     NSSound.beep()
                     return
                 }
@@ -191,10 +191,10 @@ class Actions: NSObject {
             case .link(let link):
                 self.enqueue(Data(link.utf8), mode: "url", link: link)
             case .nothing:
-                show(Quips.say("nothing", "Point right at the picture or video."), "💨")
+                show(Quips.say("nothing", "Point right at the picture or video."), "!")
                 NSSound.beep()
             case .unreadable:
-                show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), "💨")
+                show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), "!")
                 NSSound.beep()
             case .noAnswer:
                 show(Quips.say("noAnswer", "Choose Set up browser extension in the menu."), "Set up")
@@ -238,7 +238,7 @@ class Actions: NSObject {
                     ? "Grabbit couldn't run. Try quitting and opening it again."
                     : "Python 3 is missing. Run xcode-select --install in Terminal."
                 let joke = Quips.line("crash")
-                show([joke, message].compactMap { $0 }.joined(separator: " "), "💨")
+                show([joke, message].compactMap { $0 }.joined(separator: " "), "!")
                 Notifier.shared.failed(message, link: link, title: joke)
                 NSSound.beep()
                 return
@@ -248,7 +248,7 @@ class Actions: NSObject {
             let files = answer["files"] as? [String] ?? []
             let reason = answer["reason"] as? String ?? (message.hasPrefix("Already in") ? "already" : nil)
             let joke = (ok && reason != "already") ? nil : Quips.line(ok ? reason : reason ?? "failed")
-            show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? "🥕" : "💨")
+            show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? "✓" : "!")
             if ok {
                 lastSaved = files
                 showLastItem.isEnabled = !files.isEmpty
