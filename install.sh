@@ -1,21 +1,25 @@
 #!/bin/zsh
 # Builds Grabbit from source and installs it in ~/Applications.
-# Usage: ./install.sh [folder]   Without a folder, Grabbit asks in its settings on first launch.
+# Usage: ./install.sh [folder] [--no-tools]
+#   Without a folder, Grabbit asks in its settings on first launch.
 set -eu
 cd "${0:A:h}"
 folder="${1:-}"
 folder="${folder/#\~/$HOME}"
 
-# What the build needs. Everything else is checked by Grabbit itself (Settings, "Download tools").
-command -v swiftc >/dev/null || { echo "Missing swiftc. Run: xcode-select --install"; exit 1; }
+# Builds the app for this Mac, with Python, yt-dlp, gallery-dl and ffmpeg inside.
+# Add --no-tools to use the ones already on this Mac instead (faster to build, needs Homebrew).
+tools=""
+[[ "${2:-}" == "--no-tools" || "${1:-}" == "--no-tools" ]] && tools="--no-tools"
+[[ "$folder" == "--no-tools" ]] && folder=""
 
 app="$HOME/Applications/Grabbit.app"
 label=no.wiltrus.grabbit
 support="$HOME/Library/Application Support/Grabbit"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$support"
+mkdir -p "$HOME/Applications" "$support"
 if [ -n "$folder" ]; then
     mkdir -p "$folder"
-    /usr/bin/python3 -I - "$folder" "$support/config.json" <<'PY'
+    /usr/bin/python3 -I - "$folder" "$support/config.json" <<'PY2'
 import json, sys
 from pathlib import Path
 path = Path(sys.argv[2])
@@ -25,28 +29,15 @@ except (OSError, ValueError):
     config = {}
 config["folder"] = sys.argv[1]
 path.write_text(json.dumps(config, ensure_ascii=False, indent=2))
-PY
+PY2
 fi
+
+scripts/build-app.sh $tools
 
 # Stop the running copy before replacing it.
 pkill -x Grabbit 2>/dev/null || true
-swiftc -O -target "$(uname -m)-apple-macos13" Sources/*.swift -o "$app/Contents/MacOS/Grabbit"
-rm -rf "$app/Contents/Resources/sites"
-cp save.py capture.js "$app/Contents/Resources/"
-cp -R sites "$app/Contents/Resources/sites"
-/usr/bin/python3 - "$app" "$label" <<'PY'
-import sys, plistlib
-from pathlib import Path
-app, label = sys.argv[1:]
-info = dict(CFBundleIdentifier=label, CFBundleName="Grabbit", CFBundleDisplayName="Grabbit",
-            CFBundleExecutable="Grabbit", CFBundlePackageType="APPL", CFBundleVersion="1",
-            CFBundleShortVersionString="0.2.0", LSMinimumSystemVersion="13.0", LSUIElement=True,
-            NSDocumentsFolderUsageDescription="Saves your captures to the folder you chose.",
-            NSDesktopFolderUsageDescription="Saves your captures to the folder you chose.",
-            NSDownloadsFolderUsageDescription="Saves your captures to the folder you chose.")
-Path(app, "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-PY
-codesign --force --sign - "$app"
+rm -rf "$app"
+ditto build/Grabbit.app "$app"
 
 # Older installs started Grabbit with a LaunchAgent. Grabbit now has "Start at login" in its settings.
 domain="gui/$(id -u)"

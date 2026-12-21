@@ -22,6 +22,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let qualityPopup = NSPopUpButton()
     private let notifyCheck = NSButton(checkboxWithTitle: "Show a notification when a download finishes or fails", target: nil, action: nil)
     private let loginCheck = NSButton(checkboxWithTitle: "Start Grabbit when I log in", target: nil, action: nil)
+    private let cookiesPopup = NSPopUpButton()
+    private let browsersLabel = NSTextField(labelWithString: "")
+    /// Values for cookiesPopup, in order. yt-dlp and gallery-dl know these names.
+    private let cookieChoices: [(title: String, value: String)] = [
+        ("Off", ""), ("Chrome", "chrome"), ("Safari", "safari"), ("Firefox", "firefox"),
+        ("Brave", "brave"), ("Edge", "edge"), ("Vivaldi", "vivaldi"), ("Chromium", "chromium"),
+    ]
     private let toolsStack = NSStackView()
     private let updateButton = NSButton(title: "Update download tools", target: nil, action: nil)
     private var recording = false
@@ -65,6 +72,18 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         loginCheck.target = self
         loginCheck.action = #selector(loginChanged)
 
+        cookiesPopup.addItems(withTitles: cookieChoices.map(\.title))
+        cookiesPopup.target = self
+        cookiesPopup.action = #selector(cookiesChanged)
+        let cookies = NSTextField(wrappingLabelWithString:
+            "For posts that need you to be logged in, like private Instagram accounts. Grabbit borrows " +
+            "the login from that browser's cookies when it downloads. They never leave your Mac. " +
+            "macOS may ask once for access to the browser's Keychain item.")
+        cookies.textColor = .secondaryLabelColor
+        cookies.font = .systemFont(ofSize: 11)
+        browsersLabel.textColor = .secondaryLabelColor
+        let setupBrowser = NSButton(title: "Set up …", target: self, action: #selector(setupBrowser))
+
         let quality = NSTextField(wrappingLabelWithString:
             "Applies to YouTube. Compatible files open in Premiere and QuickTime without conversion. " +
             "Best available can be VP9 or AV1 and in 4K.")
@@ -84,6 +103,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             row("Save to", NSStackView(views: [folderLabel, choose])),
             row("Video quality", qualityPopup),
             indented(quality),
+            row("Browser", NSStackView(views: [browsersLabel, setupBrowser])),
+            row("Use login", cookiesPopup),
+            indented(cookies),
             row("", notifyCheck),
             row("", loginCheck),
             separator(),
@@ -145,6 +167,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
         qualityPopup.selectItem(at: config.quality == "best" ? 1 : 0)
         notifyCheck.state = config.notifications ? .on : .off
+        cookiesPopup.selectItem(at: cookieChoices.firstIndex { $0.value == config.cookiesFrom } ?? 0)
+        browsersLabel.stringValue = "Checking …"
+        BrowserBridge.connectedBrowsers { [weak self] names in
+            self?.browsersLabel.stringValue = names.isEmpty
+                ? "Extension not connected" : "Connected in " + names.joined(separator: ", ")
+        }
         loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
@@ -224,6 +252,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         Config.shared.quality = qualityPopup.indexOfSelectedItem == 1 ? "best" : "compatible"
         Config.shared.save()
     }
+
+    @objc private func cookiesChanged() {
+        Config.shared.cookiesFrom = cookieChoices[max(0, cookiesPopup.indexOfSelectedItem)].value
+        Config.shared.save()
+    }
+
+    @objc private func setupBrowser() { BrowserBridge.showSetup() }
 
     @objc private func notifyChanged() {
         Config.shared.notifications = notifyCheck.state == .on

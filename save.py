@@ -27,8 +27,10 @@ from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = Path.home() / "Library/Application Support/Grabbit"
-os.environ["PATH"] = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
-                               "/usr/bin", "/bin"])
+# Updated copies first, then the tools inside the app, then the user's own (Homebrew and friends).
+# ffmpeg and ffprobe are called by name, here and by yt-dlp, so the order matters.
+os.environ["PATH"] = ":".join([str(SUPPORT / "bin"), str(HERE / "bin"), str(Path.home() / ".local/bin"),
+                               "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
 MEDIA = {".jpg", ".jpeg", ".webp", ".png", ".gif", ".avif", ".mp4", ".webm", ".mov", ".mkv", ".m4v"}
 IDLE_SECONDS = 15
 HOST_PREFIX = re.compile(r"^(?:www|mobile|old|new|m)\.")
@@ -119,14 +121,24 @@ def tool(name):
     return shutil.which(name)
 
 
-def gallery_command():
+def package_command(package, program):
+    """Runs a Python package from the updated copies in Application Support, then the copy inside
+    the app, then whatever is installed on the Mac (Homebrew and friends)."""
     for folder in (SUPPORT / "vendor", HERE / "vendor"):
-        if (folder / "gallery_dl").is_dir():
+        if (folder / package).is_dir():
             return [sys.executable, "-I", "-c",
-                    "import sys; sys.path.insert(0, sys.argv.pop(1)); from gallery_dl import main; main()",
+                    f"import sys; sys.path.insert(0, sys.argv.pop(1)); from {package} import main; main()",
                     str(folder)]
-    found = tool("gallery-dl")
+    found = tool(program)
     return [found] if found else None
+
+
+def gallery_command():
+    return package_command("gallery_dl", "gallery-dl")
+
+
+def ytdlp_command():
+    return package_command("yt_dlp", "yt-dlp")
 
 
 # ---------------------------------------------------------------- results
@@ -141,7 +153,7 @@ FAILURES = [
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
      "ffmpeg is missing. Install it with: brew install ffmpeg"),
     ("login", r"\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
-     "This post needs a login, so Grabbit can't get it."),
+     "This post needs a login. Choose your browser under Use login in Grabbit's settings."),
     ("private", r"private|members only|only available to|not available in your",
      "This post is private or not available to you."),
     ("missing", r"\b404\b|not found|no longer available|has been removed|does not exist|deleted|unavailable",
@@ -228,13 +240,27 @@ def fingerprint(path):
         "-f", "streamhash", "-"])
 
 
+def codec_from_ffmpeg(text):
+    """The codec of the first video stream, from what `ffmpeg -i` prints."""
+    m = re.search(r"Stream #\S+.*?: Video: (\w+)", text)
+    return m[1] if m else ""
+
+
+def video_codec(path):
+    # The app doesn't carry ffprobe (it's as big as ffmpeg), so ffmpeg answers when it's missing.
+    if shutil.which("ffprobe"):
+        return subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+            "stream=codec_name", "-of", "csv=p=0", str(path)]).decode().strip()
+    run = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)],
+                         capture_output=True, text=True, errors="replace")
+    return codec_from_ffmpeg(run.stderr)
+
+
 def needs_conversion(path):
     if path.suffix.lower() not in {".mp4", ".mov", ".m4v", ".webm", ".mkv"}:
         return False
-    codec = subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-        "stream=codec_name", "-of", "csv=p=0", str(path)]).strip()
-    return codec == b"vp9"
+    return video_codec(path) == "vp9"
 
 
 def lossless_copy(path, target):
@@ -246,6 +272,17 @@ def lossless_copy(path, target):
     ], check=True)
     if fingerprint(path) != fingerprint(target):
         raise OSError("Picture or audio differs from the original")
+
+
+# Browsers yt-dlp and gallery-dl can read cookies from.
+COOKIE_BROWSERS = {"chrome", "safari", "firefox", "brave", "edge", "vivaldi", "chromium", "opera"}
+
+
+def cookie_args(config):
+    """Borrow the login from a browser's cookies, only when the user chose one in Settings.
+    Reading them can make macOS ask for Keychain access, so this is never on by default."""
+    browser = str(config.get("cookiesFrom") or "").lower()
+    return ["--cookies-from-browser", browser] if browser in COOKIE_BROWSERS else []
 
 
 def build_commands(post, tmp, config):
@@ -262,17 +299,17 @@ def build_commands(post, tmp, config):
             if base is None:
                 missing.append("gallery-dl")
                 continue
-            commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15",
-                                     "-D", tmp + "/g", post["source"]], "g"))
+            commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15"]
+                             + cookie_args(config) + ["-D", tmp + "/g", post["source"]], "g"))
         elif method == "video":
-            ytdlp = tool("yt-dlp")
+            ytdlp = ytdlp_command()
             if ytdlp is None:
                 missing.append("yt-dlp")
                 continue
-            args = list(download.get("videoArgs", []))
+            args = list(download.get("videoArgs", [])) + cookie_args(config)
             if config.get("quality", "compatible") == "compatible":
                 args += download.get("compatibleArgs", [])
-            commands.append(([ytdlp, "--ignore-config", "--no-playlist", "--socket-timeout", "15",
+            commands.append((ytdlp + ["--ignore-config", "--no-playlist", "--socket-timeout", "15",
                               "-R", "1", "--merge-output-format", "mp4",
                               "-o", tmp + "/v/%(autonumber)s.%(ext)s"] + args + [post["video_url"]], "v"))
     return commands, missing
@@ -372,8 +409,8 @@ def doctor():
         checks.append({"name": name, "ok": bool(version), "detail": version or "Not found", "fix": fix})
 
     add("Python", sys.version.split()[0] if sys.executable else None, "xcode-select --install")
-    ytdlp = tool("yt-dlp")
-    add("yt-dlp", version_of([ytdlp]) if ytdlp else None, "brew install yt-dlp    (downloads video from YouTube, Vimeo and Reddit.)")
+    ytdlp = ytdlp_command()
+    add("yt-dlp", version_of(ytdlp) if ytdlp else None, "brew install yt-dlp    (downloads video from YouTube, Vimeo and Reddit.)")
     gallery = gallery_command()
     add("gallery-dl", version_of(gallery) if gallery else None, "brew install gallery-dl    (downloads images from Instagram, X, Pinterest and Behance.)")
     ffmpeg = tool("ffmpeg")
@@ -386,28 +423,33 @@ def doctor():
 
 
 def update():
-    notes, failed = [], False
-    managed = SUPPORT / "bin" / "yt-dlp"
-    bundled = HERE / "bin" / "yt-dlp"
-    if not managed.exists() and bundled.exists():
-        managed.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(bundled, managed)
-    if managed.exists():
-        run = subprocess.run([str(managed), "-U"], capture_output=True, text=True, timeout=180)
-        failed |= run.returncode != 0
-        notes.append("yt-dlp: " + (run.stdout.strip().splitlines() or ["checked"])[-1])
-    if (HERE / "vendor").is_dir() or (SUPPORT / "vendor").is_dir():
-        run = subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", "--quiet",
-                              "--target", str(SUPPORT / "vendor"), "gallery-dl"],
-                             capture_output=True, text=True, timeout=300)
-        failed |= run.returncode != 0
-        notes.append("gallery-dl: " + ("update failed" if run.returncode else "up to date"))
-    if not notes:
+    """Updates the yt-dlp and gallery-dl that Grabbit carries, into Application Support.
+    Installs into a new folder first, so a failed update leaves the working copy alone."""
+    if not ((HERE / "vendor").is_dir() or (SUPPORT / "vendor").is_dir()):
         return result(True, "Your tools come from Homebrew. Update them with: brew upgrade yt-dlp gallery-dl")
-    if not failed:
-        SUPPORT.mkdir(parents=True, exist_ok=True)
-        (SUPPORT / "last-update").write_text(str(int(time.time())))
-    return result(not failed, "Updated. " + " ".join(notes) if not failed else "Update failed. " + " ".join(notes))
+    before = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
+    SUPPORT.mkdir(parents=True, exist_ok=True)
+    fresh = SUPPORT / "vendor.new"
+    shutil.rmtree(fresh, ignore_errors=True)
+    run = subprocess.run([sys.executable, "-I", "-m", "pip", "install", "--upgrade", "--quiet",
+                          "--disable-pip-version-check", "--no-compile", "--target", str(fresh),
+                          "yt-dlp", "yt-dlp-ejs", "mutagen", "certifi", "gallery-dl"],
+                         capture_output=True, text=True, timeout=600)
+    if run.returncode != 0 or not (fresh / "yt_dlp").is_dir() or not (fresh / "gallery_dl").is_dir():
+        shutil.rmtree(fresh, ignore_errors=True)
+        reason, message = explain([run.stderr], [])
+        return result(False, "Update failed. " + (message if reason == "network" else "Try again later."),
+                      reason="update")
+    old = SUPPORT / "vendor.old"
+    shutil.rmtree(old, ignore_errors=True)
+    if (SUPPORT / "vendor").exists():
+        (SUPPORT / "vendor").rename(old)
+    fresh.rename(SUPPORT / "vendor")
+    shutil.rmtree(old, ignore_errors=True)
+    (SUPPORT / "last-update").write_text(str(int(time.time())))
+    after = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
+    changed = [f"{name} {after[name]}" for name in after if after[name] and after[name] != before.get(name)]
+    return result(True, ("Updated " + ", ".join(changed) + ".") if changed else "The download tools are up to date.")
 
 
 # ---------------------------------------------------------------- entry point

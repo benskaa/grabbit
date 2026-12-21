@@ -33,6 +33,9 @@ final class Config {
     /// "compatible": H.264 up to 1080p, opens everywhere. "best": whatever the site offers.
     var quality = "compatible"
     var notifications = true
+    /// Use the login from this browser's cookies: "" (off), "chrome", "safari", "firefox", "brave",
+    /// "edge", "vivaldi", "chromium". Off by default. macOS may ask for Keychain access once.
+    var cookiesFrom = ""
     var setupDone = false
 
     /// The folder to save to. Falls back to ~/Documents/Grabbit until one is chosen.
@@ -50,6 +53,7 @@ final class Config {
         }
         quality = json["quality"] as? String ?? quality
         notifications = json["notifications"] as? Bool ?? notifications
+        cookiesFrom = json["cookiesFrom"] as? String ?? ""
         setupDone = json["setupDone"] as? Bool ?? false
     }
 
@@ -61,6 +65,7 @@ final class Config {
         json["shortcut"] = ["keyCode": Int(shortcut.keyCode), "modifiers": Int(shortcut.modifiers), "label": shortcut.label]
         json["quality"] = quality
         json["notifications"] = notifications
+        json["cookiesFrom"] = cookiesFrom
         json["setupDone"] = setupDone
         try? FileManager.default.createDirectory(at: Config.supportFolder, withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {

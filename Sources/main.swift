@@ -19,7 +19,7 @@ var lastSaved: [String] = []
 var revision = 0
 let statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
 
-func idleTitle() -> String { "Point at a post in Aside    \(Config.shared.shortcut.display)" }
+func idleTitle() -> String { "Point at a post and press \(Config.shared.shortcut.display)" }
 
 /// Shows a message in the menu and a short symbol next to the icon.
 func show(_ message: String, _ symbol: String) {
@@ -35,7 +35,16 @@ func show(_ message: String, _ symbol: String) {
         }
     }
 }
-item.button?.image = NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: "Grabbit")
+item.button?.image = {
+    // The rabbit, drawn as a template image so macOS colours it for light and dark menu bars.
+    if let icon = NSImage(named: "MenuBarIcon") {
+        icon.isTemplate = true
+        icon.size = NSSize(width: 18, height: 18)
+        icon.accessibilityDescription = "Grabbit"
+        return icon
+    }
+    return NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: "Grabbit")
+}()
 item.button?.imagePosition = .imageLeading
 
 func linkData(_ clip: NSPasteboard) -> Data? {
@@ -49,7 +58,7 @@ func runEngine(_ mode: String, input: Data = Data(), timeout: TimeInterval = 600
                done: @escaping ([String: Any]?) -> Void) {
     worker.async {
         let process = Process(), stdin = Pipe(), stdout = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.executableURL = URL(fileURLWithPath: Runtime.python)
         process.arguments = ["-I", resources + "/save.py", mode]
         process.standardInput = stdin
         process.standardOutput = stdout
@@ -108,8 +117,13 @@ class Actions: NSObject {
     @objc func updateTools() { SettingsWindow.shared.onUpdateTools {} }
 
     func capture() {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "at.studio.AsideBrowser" else {
-            show("Press the shortcut while Aside is in front, or use Save copied link", "Open Aside")
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if let front, BrowserBridge.browser(front) != nil {
+            captureFromBrowser(front)
+            return
+        }
+        guard front == "at.studio.AsideBrowser" else {
+            show("Press the shortcut in your browser, or use Save copied link", "Open a browser")
             NSSound.beep()
             return
         }
@@ -159,6 +173,32 @@ class Actions: NSObject {
     }
     var asideURL: URL { asideCLI }
 
+    /// Chrome, Arc, Brave, Edge and others through the extension. Safari gives the page in front.
+    func captureFromBrowser(_ bundleID: String) {
+        guard !capturing else { NSSound.beep(); return }
+        capturing = true
+        let name = BrowserBridge.browser(bundleID)?.name ?? "the browser"
+        show("Finding post in \(name) …", "…")
+        BrowserBridge.grab(from: bundleID) { outcome in
+            self.capturing = false
+            switch outcome {
+            case .link(let link):
+                self.enqueue(Data(link.utf8), mode: "url", link: link)
+            case .nothing:
+                show("Nothing to save here. Point at a post, or open one.", "Point at a post")
+                NSSound.beep()
+            case .unreadable:
+                show("\(name) doesn't let extensions read this page.", "!")
+                NSSound.beep()
+            case .noAnswer:
+                show("Grabbit can't see \(name) yet. Choose Set up browser extension in the menu.", "Set up")
+                NSSound.beep()
+            }
+        }
+    }
+
+    @objc func setupBrowser() { BrowserBridge.showSetup() }
+
     @objc func save() {
         guard let data = linkData(NSPasteboard.general) else {
             show("Copy the post link first", "Copy link")
@@ -186,7 +226,7 @@ class Actions: NSObject {
         runEngine(mode, input: data) { answer in
             pending -= 1
             guard let answer else {
-                let message = FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")
+                let message = Runtime.hasPython
                     ? "Grabbit couldn't run. Try quitting and opening it again."
                     : "Python 3 is missing. Run xcode-select --install in Terminal."
                 show(message, "!")
@@ -224,6 +264,7 @@ showLastItem.isEnabled = false
 _ = add("Open save folder", #selector(Actions.openFolder))
 menu.addItem(.separator())
 _ = add("Settings …", #selector(Actions.openSettings), key: ",")
+_ = add("Set up browser extension …", #selector(Actions.setupBrowser))
 _ = add("Update download tools", #selector(Actions.updateTools))
 menu.addItem(.separator())
 _ = add("Quit Grabbit", #selector(Actions.quit), key: "q")
@@ -253,6 +294,9 @@ settings.onUpdateTools = { done in
 // MARK: Start
 
 Notifier.shared.setup()
+// Keep the browser extension and its helper in step with this version of the app.
+BrowserBridge.copyExtension()
+BrowserBridge.installHosts()
 Hotkey.onPress = { actions.capture() }
 let registered = Hotkey.register(Config.shared.shortcut)
 if registered != noErr {

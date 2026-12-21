@@ -1,0 +1,56 @@
+{
+  "_comment": "Exact versions of the tools bundled in Grabbit.app, with their SHA-256. scripts/fetch-tools.py refuses anything that doesn't match. To update: change url and sha256 together, using the checksums the publisher lists.",
+  "python": {
+    "version": "3.12.16",
+    "license": "PSF-2.0",
+    "source": "https://github.com/astral-sh/python-build-standalone",
+    "arm64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255"
+    },
+    "x86_64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "c6383b7e07bfda82bde259e716b1a66b57e794601bc883c4a60a14d5685fa995"
+    }
+  },
+  "yt-dlp": {
+    "version": "2026.12.12",
+    "license": "Unlicense",
+    "source": "https://github.com/yt-dlp/yt-dlp",
+    "extras": [
+      "yt-dlp-ejs==0.9.0",
+      "mutagen",
+      "certifi"
+    ]
+  },
+  "gallery-dl": {
+    "version": "1.32.22",
+    "license": "GPL-2.0-only",
+    "source": "https://github.com/mikf/gallery-dl"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "license": "GPL-3.0-or-later (static build with x264 and other GPL libraries)",
+    "source": "https://ffmpeg.martin-riedl.de",
+    "arm64": {
+      "ffmpeg": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+        "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"
+      },
+      "ffprobe": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip",
+        "sha256": "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"
+      }
+    },
+    "x86_64": {
+      "ffmpeg": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+        "sha256": "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e"
+      },
+      "ffprobe": {
+        "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffprobe.zip",
+        "sha256": "41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad"
+      }
+    }
+  }
+}

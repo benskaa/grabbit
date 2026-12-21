@@ -1,55 +1,85 @@
+<p align="center"><img src="assets/icon-1024.png" width="160" alt="Grabbit: a rabbit in a bandit mask running off with a file"></p>
+
 # Grabbit
 
-Point at something in your browser, press a shortcut (**⌃⌥S** by default), and it downloads. A small menu-bar app for macOS.
+Point at something in your browser, press **⌃⌥S**, and it's saved. A small menu-bar app for macOS that keeps references from the web in one folder.
 
-Supported today: Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
+Works with Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
 
-If you point at a post in a feed or list, that post is saved. Otherwise the page you are on is saved. The shortcut works in Aside, the browser. "Save copied link" in the menu works without it.
-
-## Requirements
-- A Mac with macOS 13 or later
-- Aside with its command-line tool at `~/.local/bin/aside` (only for the shortcut)
-- Homebrew, then `brew install gallery-dl yt-dlp ffmpeg`
-- Xcode command-line tools: `xcode-select --install`
+Point at a post in a feed and that post is saved. Otherwise the page you are on is saved. Images keep full resolution. Video is saved as H.264 MP4, so it opens in Premiere and QuickTime.
 
 ## Install
+
+**From a DMG** (when a release is available): download the one for your Mac (*Apple silicon* or *Intel*), open it and drag Grabbit to Applications. Everything Grabbit needs is inside. Nothing else to install.
+
+Until the app is notarized by Apple, macOS blocks the first launch. Open it once with right-click → **Open**, or go to System Settings → Privacy & Security and click **Open Anyway**.
+
+**From source:**
 ```
 git clone https://github.com/wiltrus/grabbit.git
 cd grabbit
 ./install.sh
 ```
-Grabbit opens its settings on first launch. Run `install.sh` again to update. Your settings are kept. macOS may ask for folder and notification access. Say yes.
+This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts it in `~/Applications`. It needs Xcode's command-line tools (`xcode-select --install`). Run it again to update. Your settings are kept.
+
+## Browsers
+
+| Browser | What Grabbit saves | Setup |
+|---|---|---|
+| Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Set up browser extension …** |
+| Safari | The page in front | None. macOS asks once if Grabbit may read Safari's address |
+| Aside | The post under the pointer | None. Needs Aside's command-line tool |
+| Any other app | A copied link or image | Menu-bar icon → **Save copied link** / **Save copied image** |
+
+The extension only talks to the Grabbit app on your Mac. It reads the page when you press the shortcut, never otherwise, and sends nothing anywhere else.
 
 ## Settings
 Menu-bar icon → **Settings …**
 - **Shortcut:** click it and press the keys you want. Grabbit tells you if another app already uses them.
-- **Save to:** the folder for everything Grabbit saves.
-- **Video quality:** *Compatible* is H.264 up to 1080p, which opens in Premiere and QuickTime. *Best available* can be VP9 or AV1 in 4K.
-- **Notifications:** one when a download finishes or fails. Click a finished one to show the file in Finder. A failed one says why, and offers to open the post.
+- **Save to:** the folder for everything Grabbit saves. Asked on first launch.
+- **Video quality:** *Compatible* is H.264 up to 1080p. *Best available* can be VP9 or AV1 in 4K.
+- **Browser:** shows where the extension is connected.
+- **Use login:** for posts that need you to be logged in, like private Instagram accounts. Pick the browser you're logged in with, and Grabbit borrows its cookies while downloading. Off by default. macOS may ask once for access to that browser's Keychain item. The cookies stay on your Mac.
+- **Notifications:** one when a download finishes or fails. A failed one says why.
 - **Start at login.**
-- **Download tools:** shows whether yt-dlp, gallery-dl and ffmpeg are found, and how to install what's missing. Sites change often, so Grabbit also updates the tools in the background once a week if it manages them itself.
-
-## Use
-- **Shortcut** in Aside: downloads what you are pointing at.
-- Menu-bar icon: "Save copied link", "Save copied image", "Show last saved in Finder", "Open save folder", "Settings …" and "Update download tools".
-- The icon shows ↓ while downloading, ✓ when saved and ! on failure.
+- **Download tools:** shows the versions of yt-dlp, gallery-dl and ffmpeg. Sites change often, so Grabbit updates yt-dlp and gallery-dl once a week by itself. **Update download tools** does it now.
 
 ## Limits
-- The shortcut only works in Aside.
-- VP9 video is converted losslessly to H.264, so it opens in Premiere.
-- DRM-protected and private videos cannot be downloaded. A post that needs a login can't be fetched yet.
-- Only download what you have the right to use. Respect copyright.
+- DRM-protected video can't be downloaded.
+- Safari and other browsers without the extension save the page in front, not the post under the pointer.
+- YouTube works without extra software. For the most formats, install [Deno](https://deno.com) (`brew install deno`), which yt-dlp uses when it finds it.
+
+## Responsible use
+Grabbit is for collecting references you're allowed to keep. Respect copyright and each site's terms. Don't republish other people's work without permission. You are responsible for what you download.
 
 ## Development
 ```
-python3 -m unittest discover -s tests     # link recognition, site files, error messages
-cd tests && npm install && npm test        # the pointer logic, on small fake pages
+python3 -I -m unittest discover -s tests   # link rules, site files, error messages, extension build
+cd tests && npm install && npm test         # the pointer logic, on small fake pages
+scripts/build-app.sh --no-tools             # quick build into build/Grabbit.app
 ```
-Layout: `Sources/` is the Swift menu-bar app, `save.py` the download engine, `capture.js` reads the pointer in the browser, and `sites/` has one file per site.
+
+| Path | What it is |
+|---|---|
+| `Sources/` | The Swift menu-bar app |
+| `Host/` | `grabbit-host`, the small helper browsers start to talk to the app |
+| `extension/` | The browser extension. `scripts/build-extension.py` adds the rules from `capture.js` and `sites/` |
+| `save.py` | The download engine |
+| `capture.js` | Finds the post under the pointer. Shared by Aside and the extension |
+| `sites/` | One file per site |
+| `scripts/` | Build, release and notarization |
+
+### Releases
+`scripts/release.sh` builds one DMG per processor type into `build/`. With an Apple Developer ID it also signs and notarizes them (see `scripts/notarize.sh`). It never publishes anything. The exact versions of the bundled tools, with checksums, are in `scripts/tools.json`.
 
 ## Uninstall
+Turn off "Start at login" in Settings, quit Grabbit, then:
 ```
-pkill -x Grabbit
-rm -rf ~/Applications/Grabbit.app "$HOME/Library/Application Support/Grabbit"
+rm -rf ~/Applications/Grabbit.app /Applications/Grabbit.app "$HOME/Library/Application Support/Grabbit"
+rm -f "$HOME/Library/Application Support/"*/NativeMessagingHosts/no.wiltrus.grabbit.json \
+      "$HOME/Library/Application Support/"*/*/NativeMessagingHosts/no.wiltrus.grabbit.json
 ```
-Turn off "Start at login" in Settings first.
+Remove the extension from your browser's extensions page.
+
+## License
+MIT, see `LICENSE`. The DMG also carries Python, yt-dlp, gallery-dl and FFmpeg under their own licenses, see `THIRD_PARTY_NOTICES.md`.

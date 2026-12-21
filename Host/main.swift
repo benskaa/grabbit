@@ -1,0 +1,93 @@
+// grabbit-host: the native messaging helper for Grabbit's browser extension.
+//
+// The browser starts this program when the extension connects, and talks to it over stdin and
+// stdout (4-byte length, then JSON). It passes messages between the extension and the Grabbit
+// app, which listens for distributed notifications:
+//
+//   app  → host → extension   "no.wiltrus.grabbit.grab"   {id}         which post is under the pointer?
+//   extension → host → app    "no.wiltrus.grabbit.result" {id, link, page, focused, browser, error}
+//   app  → host               "no.wiltrus.grabbit.ping"                  are you there?
+//   host → app                "no.wiltrus.grabbit.pong"   {browser}
+//
+// It quits when the browser closes the connection.
+import AppKit
+import Foundation
+
+let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+let center = DistributedNotificationCenter.default()
+let output = FileHandle.standardOutput
+let writeLock = NSLock()
+
+/// The bundle id of the browser that started us. Walks up the process tree, since some browsers
+/// start helpers through a launcher process.
+let browser: String = {
+    var pid = getppid()
+    for _ in 0..<6 {
+        if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { break }
+        let parent = info.kp_eproc.e_ppid
+        if parent <= 1 { break }
+        pid = parent
+    }
+    return ""
+}()
+
+func send(_ message: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: message) else { return }
+    var length = UInt32(data.count).littleEndian
+    writeLock.lock()
+    defer { writeLock.unlock() }
+    output.write(Data(bytes: &length, count: 4))
+    output.write(data)
+}
+
+func readExactly(_ count: Int) -> Data? {
+    var data = Data()
+    while data.count < count {
+        let chunk = FileHandle.standardInput.readData(ofLength: count - data.count)
+        if chunk.isEmpty { return nil }
+        data.append(chunk)
+    }
+    return data
+}
+
+func post(_ name: String, _ info: [String: Any]) {
+    center.postNotificationName(.init(name), object: nil, userInfo: info, deliverImmediately: true)
+}
+
+center.addObserver(forName: .init("no.wiltrus.grabbit.grab"), object: nil, queue: .main) { note in
+    let id = note.userInfo?["id"] as? String ?? ""
+    send(["type": "grab", "id": id])
+}
+center.addObserver(forName: .init("no.wiltrus.grabbit.ping"), object: nil, queue: .main) { _ in
+    post("no.wiltrus.grabbit.pong", ["browser": browser])
+}
+
+// Read messages from the extension on a background thread.
+Thread.detachNewThread {
+    while let header = readExactly(4) {
+        let length = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
+        guard length > 0, length < 1 << 20, let body = readExactly(length),
+              let message = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { break }
+        DispatchQueue.main.async {
+            switch message["type"] as? String {
+            case "hello":
+                send(["type": "hello", "version": version])
+                post("no.wiltrus.grabbit.pong", ["browser": browser])
+            case "result":
+                var info: [String: Any] = ["browser": browser]
+                for key in ["id", "link", "page", "error"] { info[key] = message[key] as? String ?? "" }
+                info["focused"] = message["focused"] as? Bool ?? false
+                post("no.wiltrus.grabbit.result", info)
+            default:
+                break
+            }
+        }
+    }
+    exit(0)
+}
+
+RunLoop.main.run()
