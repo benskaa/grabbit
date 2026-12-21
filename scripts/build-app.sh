@@ -52,12 +52,14 @@ cp -R sites "$RES/sites"
 /usr/bin/python3 -I scripts/build-extension.py "$RES/extension" >/dev/null
 /usr/bin/python3 -I scripts/build-extension.py --firefox --xpi "$RES/extension-firefox.xpi" \
     "$RES/extension-firefox" >/dev/null
-if [[ -f assets/icon-1024.png ]]; then
+# The app icon is the logo without its own rounded frame: macOS 26 rounds it, and puts framed
+# icons inside a second grey frame. assets/icon-1024.png (with the frame) is for everything else.
+if [[ -f assets/appicon-1024.png ]]; then
     iconset=$BUILD/obj/AppIcon.iconset
     rm -rf "$iconset"; mkdir -p "$iconset"
     for size in 16 32 128 256 512; do
-        sips -z $size $size assets/icon-1024.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-        sips -z $((size * 2)) $((size * 2)) assets/icon-1024.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+        sips -z $size $size assets/appicon-1024.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+        sips -z $((size * 2)) $((size * 2)) assets/appicon-1024.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
     done
     iconutil -c icns "$iconset" -o "$RES/AppIcon.icns"
 fi

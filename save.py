@@ -10,6 +10,7 @@ Modes:
 
 Sites are described by the JSON files in sites/. See docs/adding-a-site.md.
 """
+import atexit
 import datetime
 import hashlib
 import html
@@ -330,9 +331,9 @@ FAILURES = [
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
      "ffmpeg is missing. Install it with: brew install ffmpeg"),
     ("cookies", r"cookies database|failed to decrypt|keyring|could not copy .*cookie",
-     "Grabbit couldn't read the login from the browser chosen under Use login. Pick another one in Settings, or turn it off."),
-    ("login", r"\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
-     "This post needs a login. Choose your browser under Use login in Grabbit's settings."),
+     "Grabbit couldn't read your login from the browser. Try again and click Always Allow, or pick another browser in Settings."),
+    ("login", r"\b401\b|unauthorized|\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
+     "This post needs a login. In Grabbit's settings, pick the browser you're logged in with."),
     ("private", r"private|members only|only available to|not available in your",
      "This post is private or not available to you."),
     ("missing", r"\b404\b|not found|no longer available|has been removed|does not exist|deleted|unavailable",
@@ -464,11 +465,13 @@ def lossless_copy(path, target):
 
 
 # Browsers yt-dlp and gallery-dl can read cookies from.
-COOKIE_BROWSERS = {"chrome", "safari", "firefox", "brave", "edge", "vivaldi", "chromium", "opera"}
+COOKIE_BROWSERS = {"aside", "chrome", "safari", "firefox", "brave", "edge", "vivaldi", "chromium", "opera"}
 
 
 # Where each browser keeps its cookies, under the home folder.
 COOKIE_STORES = {
+    "aside": ["Library/Application Support/Aside/*/Cookies",
+              "Library/Application Support/Aside/*/Network/Cookies"],
     "chrome": ["Library/Application Support/Google/Chrome/*/Cookies",
                "Library/Application Support/Google/Chrome/*/Network/Cookies"],
     "chromium": ["Library/Application Support/Chromium/*/Cookies",
@@ -492,12 +495,67 @@ def has_cookies(browser):
     return any(next(home.glob(pattern), None) for pattern in COOKIE_STORES.get(browser, []))
 
 
-def cookie_args(config):
+# Why the login couldn't be read this time, for explain().
+cookie_problem = None
+
+
+def cookie_args(config, tmp=None, url=""):
     """Borrow the login from a browser's cookies, only when the user chose one in Settings.
     Reading them can make macOS ask for Keychain access, so this is never on by default.
     A browser that isn't on this Mac is skipped: asking for it would fail every download."""
+    global cookie_problem
     browser = str(config.get("cookiesFrom") or "").lower()
-    return ["--cookies-from-browser", browser] if browser in COOKIE_BROWSERS and has_cookies(browser) else []
+    if browser not in COOKIE_BROWSERS or not has_cookies(browser):
+        return []
+    if browser != "aside":
+        return ["--cookies-from-browser", browser]
+    if tmp is None:
+        return []
+    try:
+        # Not in the save folder, which may sync to the cloud. Readable only by you, gone on exit.
+        handle, name = tempfile.mkstemp(prefix="grabbit-cookies-", suffix=".txt")
+        os.close(handle)
+        atexit.register(lambda: os.path.exists(name) and os.unlink(name))
+        return ["--cookies", aside_cookies(Path(name), url)]
+    except Exception as e:  # Keychain refused, locked database, a change in Aside
+        cookie_problem = f"Could not read Aside cookies: failed to decrypt ({type(e).__name__})"
+        return []
+
+
+def site_domain(url):
+    """instagram.com for https://www.instagram.com/p/…, so only that site's cookies are copied."""
+    parts = (urlsplit(url).hostname or "").lower().split(".")
+    keep = 3 if len(parts) > 2 and parts[-2] in {"co", "com", "org", "net", "ac", "gov"} else 2
+    return ".".join(parts[-keep:])
+
+
+def aside_cookies(path, url):
+    """Aside keeps its login like Chrome does, but under its own name, which yt-dlp and gallery-dl
+    don't know. Copies the cookies for this one site into a cookies.txt they can both read."""
+    for folder in (SUPPORT / "vendor", HERE / "vendor"):
+        if (folder / "yt_dlp").is_dir():
+            sys.path.insert(0, str(folder))
+            break
+    from yt_dlp import cookies as browser_cookies
+    known = browser_cookies._get_chromium_based_browser_settings
+
+    def settings(name):
+        if name == "aside":
+            return {"browser_dir": str(Path.home() / "Library/Application Support/Aside"),
+                    "keyring_name": "Aside", "supports_profiles": True}
+        return known(name)
+
+    browser_cookies._get_chromium_based_browser_settings = settings
+    browser_cookies.CHROMIUM_BASED_BROWSERS = set(browser_cookies.CHROMIUM_BASED_BROWSERS) | {"aside"}
+    jar = browser_cookies.extract_cookies_from_browser("aside", logger=browser_cookies.YDLLogger())
+    domain = site_domain(url)
+    out = browser_cookies.YoutubeDLCookieJar(str(path))
+    for cookie in jar:
+        host = cookie.domain.lstrip(".")
+        if host == domain or host.endswith("." + domain):
+            out.set_cookie(cookie)
+    out.save(ignore_discard=True, ignore_expires=True)
+    return str(path)
 
 
 def file_command(link, referer, target):
@@ -506,6 +564,7 @@ def file_command(link, referer, target):
 
 
 def build_commands(post, tmp, config):
+    cookies = None  # read once, and only for a tool that can use it
     """The downloaders to try, in order. Returns (commands, tools that are missing)."""
     download = post["site"].get("download", {})
     commands, missing = [], []
@@ -526,13 +585,15 @@ def build_commands(post, tmp, config):
                 missing.append("gallery-dl")
                 continue
             commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15"]
-                             + cookie_args(config) + ["-D", tmp + "/g", post["source"]], "g"))
+                             + (cookies := cookies if cookies is not None else cookie_args(config, tmp, post["source"]))
+                             + ["-D", tmp + "/g", post["source"]], "g"))
         elif method == "video":
             ytdlp = ytdlp_command()
             if ytdlp is None:
                 missing.append("yt-dlp")
                 continue
-            args = list(download.get("videoArgs", [])) + cookie_args(config)
+            cookies = cookies if cookies is not None else cookie_args(config, tmp, post["source"])
+            args = list(download.get("videoArgs", [])) + cookies
             if config.get("quality", "compatible") == "compatible":
                 args += download.get("compatibleArgs", [])
             commands.append((ytdlp + ["--ignore-config", "--no-playlist", "--socket-timeout", "15",
@@ -595,6 +656,8 @@ def download(post):
                     publish(p, dest, source)
                     saved.append(dest)
                 return result(True, f"Saved {len(saved)} from {name} to {ROOT.name}", saved)
+    if cookie_problem:
+        errors.insert(0, cookie_problem)
     reason, message = explain(errors, missing)
     return result(False, message, reason=reason)
 

@@ -125,6 +125,14 @@ class Cookies(unittest.TestCase):
         finally:
             save.has_cookies = old
 
+    def test_instagram_401_means_login(self):
+        text = "[instagram][error] HttpError: '401 Unauthorized' for 'https://www.instagram.com/api/v1/media/1/info/'"
+        self.assertEqual(save.explain([text], [])[0], "login")
+
+    def test_only_this_sites_cookies(self):
+        self.assertEqual(save.site_domain("https://www.instagram.com/p/x/"), "instagram.com")
+        self.assertEqual(save.site_domain("https://www.bbc.co.uk/x"), "bbc.co.uk")
+
     def test_unreadable_cookies_are_not_a_login_problem(self):
         text = 'ERROR: could not find chromium cookies database in "/Users/x/Library/Application Support/Chromium"'
         self.assertEqual(save.explain([text], [])[0], "cookies")

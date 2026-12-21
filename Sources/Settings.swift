@@ -28,7 +28,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// Only browsers on this Mac, so nobody picks one Grabbit can't read. A choice made earlier stays listed.
     private lazy var cookieChoices: [(title: String, value: String)] = {
         let all: [(String, String, String)] = [
-            ("Chrome", "chrome", "Google/Chrome/Default"), ("Safari", "safari", ""),
+            ("Aside", "aside", "Aside/Default"), ("Chrome", "chrome", "Google/Chrome/Default"), ("Safari", "safari", ""),
             ("Firefox", "firefox", "Firefox/Profiles"), ("Brave", "brave", "BraveSoftware/Brave-Browser/Default"),
             ("Edge", "edge", "Microsoft Edge/Default"), ("Vivaldi", "vivaldi", "Vivaldi/Default"),
             ("Chromium", "chromium", "Chromium/Default"),
@@ -86,9 +86,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         cookiesPopup.target = self
         cookiesPopup.action = #selector(cookiesChanged)
         let cookies = NSTextField(wrappingLabelWithString:
-            "For posts that need you to be logged in, like private Instagram accounts. Grabbit borrows " +
-            "the login from that browser's cookies when it downloads. They never leave your Mac. " +
-            "macOS may ask once for access to the browser's Keychain item.")
+            "Instagram shows most pictures only to people who are logged in. Pick the browser you're " +
+            "logged in with, and Grabbit borrows that login when it downloads. Off still saves public " +
+            "videos. The first time, macOS asks to let Grabbit read the browser's login: click Always Allow. " +
+            "Nothing leaves your Mac.")
         cookies.textColor = .secondaryLabelColor
         cookies.font = .systemFont(ofSize: 11)
         browsersLabel.textColor = .secondaryLabelColor
@@ -114,7 +115,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             row("Video quality", qualityPopup),
             indented(quality),
             row("Browser", NSStackView(views: [browsersLabel, setupBrowser])),
-            row("Use login", cookiesPopup),
+            row("Logged in with", cookiesPopup),
             indented(cookies),
             row("", notifyCheck),
             row("", loginCheck),
@@ -136,7 +137,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private func row(_ title: String, _ control: NSView) -> NSStackView {
         let label = NSTextField(labelWithString: title)
         label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        label.widthAnchor.constraint(equalToConstant: 104).isActive = true
         let stack = NSStackView(views: [label, control])
         stack.spacing = 12
         stack.alignment = .centerY
@@ -145,7 +146,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private func indented(_ view: NSView) -> NSStackView {
         let spacer = NSView()
-        spacer.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        spacer.widthAnchor.constraint(equalToConstant: 104).isActive = true
         let stack = NSStackView(views: [spacer, view])
         stack.spacing = 12
         stack.alignment = .top
