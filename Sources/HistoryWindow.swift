@@ -30,7 +30,7 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         self.history = history
         super.init()
         NotificationCenter.default.addObserver(forName: History.didChange, object: history, queue: .main) { [weak self] _ in
-            if self?.window?.isVisible == true { self?.reload() }
+            if self?.window != nil { self?.reload() }
         }
     }
 
@@ -319,12 +319,10 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         let place = collection.selectionIndexPaths.map(\.item).min() ?? 0
         undoer.registerUndo(withTarget: self) { window in
             window.history.restore(grabs)
-            window.reload()
             let back = Set(grabs.map(\.id))
             window.select(window.shown.indices.filter { back.contains(window.shown[$0].id) })
         }
-        history.remove(ids: Set(grabs.map(\.id)))
-        reload()
+        history.remove(ids: Set(grabs.map(\.id)))  // Reloads the grid.
         // The next one is selected, so Delete can go on.
         if !shown.isEmpty { select([min(place, shown.count - 1)]) }
     }

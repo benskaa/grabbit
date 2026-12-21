@@ -199,6 +199,12 @@ controller.find(nil)
 check(window.firstResponder is NSTextView, "⌘F goes to the search field")
 _ = controller.control(controller.searchField!, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown))
 check(window.firstResponder === controller.collection && selection == [0], "down arrow leaves the search for the grid")
+let again = controller.selected[0]
+press(51, "\u{7f}", in: window)
+history.record(files: again.files, page: again.page, site: again.site, account: again.account)
+window.undoManager?.undo()
+check(history.grabs.count == total && Set(history.grabs.map(\.files)).count == total,
+      "undo leaves one of a grab that was removed and then grabbed again")
 
 // Dragging the Instagram post puts all three files on the pasteboard, as file URLs.
 let carousel = history.grabs.firstIndex { $0.files.count == 3 }!

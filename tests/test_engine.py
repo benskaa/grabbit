@@ -272,6 +272,23 @@ class Results(unittest.TestCase):
                 save.download(post)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_cancel_right_after_saving_still_reports_the_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            answer = save.result
+
+            def late_cancel(*args, **kwargs):
+                signal.raise_signal(signal.SIGTERM)
+                return answer(*args, **kwargs)
+
+            previous = signal.signal(signal.SIGTERM, save.stop)
+            try:
+                with mock.patch.object(save, "result", late_cancel):
+                    saved, _ = self.download(Path(tmp), "date", None)
+            finally:
+                signal.signal(signal.SIGTERM, previous)
+            self.assertTrue(saved["ok"])
+            self.assertEqual([str(p) for p in Path(tmp).iterdir()], saved["files"])
+
     def test_download_without_account_uses_the_default_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             answer, post = self.download(Path(tmp), "account-date", None)

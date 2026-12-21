@@ -117,10 +117,10 @@ final class History {
         if grabs.count != before { changed() }
     }
 
-    /// Puts removed grabs back where they were.
+    /// Puts removed grabs back where they were, except those whose files were grabbed again meanwhile.
     func restore(_ removed: [Grab]) {
-        let known = Set(grabs.map(\.id))
-        let back = removed.filter { !known.contains($0.id) }
+        let known = Set(grabs.map { Set($0.files) })
+        let back = removed.filter { !known.contains(Set($0.files)) }
         guard !back.isEmpty else { return }
         grabs = Array((grabs + back).sorted { $0.date > $1.date }.prefix(History.limit))
         changed()

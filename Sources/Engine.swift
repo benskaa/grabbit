@@ -50,10 +50,10 @@ enum EngineProgress {
     }
 }
 
-/// Runs a save.py: `python -I script mode`, with input on stdin. Calls back on the main queue with
-/// the JSON on the last line of its output, or nil if it could not run or failed. progress is
-/// called on the main queue for each progress line it prints on stderr. A job lets Cancel stop it,
-/// also while it still waits for the queue.
+/// Runs a save.py: `python -IB script mode`, with input on stdin. -B keeps Python from writing into
+/// the signed app. Calls back on the main queue with the JSON on the last line of its output, or nil
+/// if it could not run or failed. progress is called on the main queue for each progress line it
+/// prints on stderr. A job lets Cancel stop it, also while it still waits for the queue.
 func runScript(python: String, script: String, _ mode: String, input: Data, timeout: TimeInterval,
                on queue: DispatchQueue, job: EngineJob? = nil, progress: ((EngineProgress) -> Void)? = nil,
                done: @escaping ([String: Any]?) -> Void) {
@@ -62,7 +62,7 @@ func runScript(python: String, script: String, _ mode: String, input: Data, time
         if job?.isCancelled == true { DispatchQueue.main.async { done(nil) }; return }
         let process = Process(), stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-I", script, mode] + (job?.folder.map { [$0.path] } ?? [])
+        process.arguments = ["-IB", script, mode] + (job?.folder.map { [$0.path] } ?? [])
         process.standardInput = stdin
         process.standardOutput = stdout
         if let progress {

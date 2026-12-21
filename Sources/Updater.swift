@@ -136,6 +136,7 @@ enum UpdateFiles {
                 fi
                 /bin/mv "$old" "$2"
             fi
+            [ -e "$old" ] || /bin/rm -rf "$3"
             /usr/bin/open "$2"
             /usr/bin/osascript -e 'display alert "Grabbit could not install the update."'
             """, "grabbit-update", String(getpid()), installed.path, staging.path]
@@ -155,6 +156,8 @@ final class Updater: NSObject {
     private var progress: String? { didSet { refresh() } }
     private let defaults = UserDefaults.standard
     var changed: (String, String?) -> Void = { _, _ in }
+    /// True while something is being saved. The update waits for it, since it restarts Grabbit.
+    var busy: () -> Bool = { false }
 
     func start() {
         let current = UpdateFiles.current
@@ -247,6 +250,8 @@ final class Updater: NSObject {
                 let permissions = [FileAttributeKey.posixPermissions: 0o700]
                 try files.createDirectory(at: temp, withIntermediateDirectories: false, attributes: permissions)
                 let dmg = try await UpdateFiles.download(release, into: temp)
+                if busy() { progress = "Updating after your downloads…" }
+                while busy() { try await Task.sleep(nanoseconds: 500_000_000) }
                 progress = "Installing update…"
                 do {
                     guard files.isWritableFile(atPath: parent.path) else {

@@ -14,12 +14,13 @@ signal(SIGPIPE, SIG_IGN)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 
-// Set up browser helpers and login only from a location that survives ejecting the DMG.
+// Set up browser helpers and login only from a location that survives ejecting the DMG. Someone who
+// already uses Grabbit from Downloads can go on: an update must not lock them out.
 let location = Bundle.main.bundleURL
 let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
 let readOnly = (try? location.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
 if Runtime.bundled && (readOnly || location.pathComponents.contains("AppTranslocation")
-    || downloads.map({ location.path.hasPrefix($0.path + "/") }) == true) {
+    || (!Config.shared.setupDone && downloads.map({ location.path.hasPrefix($0.path + "/") }) == true)) {
     let alert = NSAlert()
     alert.messageText = "Move Grabbit to Applications first"
     alert.informativeText = "Quit Grabbit, drag it to Applications in Finder, then open it from there. This keeps your browser connected."
@@ -34,7 +35,6 @@ let menu = NSMenu()
 item.menu = menu
 let resources = Bundle.main.resourcePath!
 let worker = DispatchQueue(label: "grabbit")
-var pending = 0
 var revision = 0
 var updateProgress: String?
 /// How far the running download is, in percent, when the downloader says. "convert" while a video
@@ -42,6 +42,11 @@ var updateProgress: String?
 var downloadProgress: Double?
 var downloadStage: String?
 let statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+
+/// What the top line of the menu says, or nil for the hint about the shortcut.
+var status: String?
+/// An app update in progress goes first, and what was there comes back after it.
+func refreshStatus() { Menus.setStatus(statusLine, updateProgress ?? status ?? idleTitle()) }
 
 func idleTitle() -> String { "Point at a picture or video and press \(Config.shared.shortcut.display)" }
 
@@ -60,9 +65,10 @@ var markHeldUntil = Date.distantPast
 
 /// Shows the running download's progress in the menu bar and the menu.
 func showProgress() {
-    guard pending > 0 else { return }
+    let count = actions.jobs.count
+    guard count > 0 else { return }
     if Date() >= markHeldUntil { rabbit.show(busyMark()) }
-    let waiting = pending > 1 ? ", \(pending - 1) more waiting" : ""
+    let waiting = count > 1 ? ", \(count - 1) more waiting" : ""
     var message: String?
     if downloadStage == "convert" {
         message = "Converting video to H.264…" + waiting
@@ -70,7 +76,8 @@ func showProgress() {
         message = "Downloading… \(Int(downloadProgress))%" + waiting
     }
     guard let message else { return }
-    if updateProgress == nil { Menus.setStatus(statusLine, message) }
+    status = message
+    refreshStatus()
     item.button?.toolTip = message
     Onboarding.shared.status(message, failed: false)
 }
@@ -79,12 +86,11 @@ func showProgress() {
 func show(_ message: String, _ mark: MenuBarRabbit.Mark) {
     revision += 1
     let id = revision
-    let result = mark == .saved || mark == .failed
-    Menus.setStatus(statusLine, updateProgress ?? message)
+    status = message
+    refreshStatus()
     item.button?.toolTip = message
     item.button?.setAccessibilityValue(message)
-    if result {
-        markHeldUntil = Date().addingTimeInterval(1.2)
+    if mark == .saved || mark == .failed {
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
             .announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         // Two in a row should both move.
@@ -92,18 +98,22 @@ func show(_ message: String, _ mark: MenuBarRabbit.Mark) {
     }
     rabbit.show(mark)
     Onboarding.shared.status(message, failed: mark == .failed)
-    if result && pending > 0 {
+    // Whatever is being worked on says so itself when it's done.
+    if case .busy = mark { return }
+    markHeldUntil = Date().addingTimeInterval(1.2)
+    if !actions.jobs.isEmpty {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            if revision == id && pending > 0 { rabbit.show(busyMark()) }
+            if revision == id && !actions.jobs.isEmpty { rabbit.show(busyMark()) }
         }
     }
     // Long enough to open the menu and read why it didn't work.
     DispatchQueue.main.asyncAfter(deadline: .now() + (mark == .failed ? 10 : 5)) {
-        if revision == id && pending == 0 {
+        if revision == id && actions.jobs.isEmpty {
             rabbit.show(.none)
             item.button?.toolTip = nil
             item.button?.setAccessibilityValue(nil)
-            Menus.setStatus(statusLine, updateProgress ?? idleTitle())
+            status = nil
+            refreshStatus()
         }
     }
 }
@@ -244,7 +254,8 @@ class Actions: NSObject {
     @objc func cancel() {
         guard !jobs.isEmpty else { return }
         jobs.forEach { $0.cancel() }
-        Menus.setStatus(statusLine, "Cancelling…")
+        status = "Cancelling…"
+        refreshStatus()
     }
 
     func updateCancelItem() {
@@ -302,7 +313,6 @@ class Actions: NSObject {
     var jobs: [EngineJob] = []
 
     func enqueue(_ data: Data, mode: String, link: String?) {
-        pending += 1
         // Save To applies to new grabs. Waiting ones keep the folder chosen for them.
         let job = EngineJob(folder: Config.shared.saveFolder)
         jobs.append(job)
@@ -319,7 +329,6 @@ class Actions: NSObject {
             }
             showProgress()
         }) { answer in
-            pending -= 1
             downloadProgress = nil
             downloadStage = nil
             self.jobs.removeAll { $0 === job }
@@ -399,7 +408,7 @@ _ = add("Settings…", #selector(Actions.openSettings), key: ",")
 let updateItem = menu.addItem(withTitle: "Check for Updates…", action: #selector(Updater.performUpdate), keyEquivalent: "")
 menu.addItem(.separator())
 _ = add("Quit Grabbit", #selector(Actions.quit), key: "q")
-Menus.setStatus(statusLine, updateProgress ?? idleTitle())
+refreshStatus()
 
 // MARK: Settings window wiring
 
@@ -411,8 +420,8 @@ settings.tryShortcut = { shortcut in
         ? "\(shortcut.display) is already used by another app or by macOS. Pick another."
         : "That shortcut can't be used (error \(status))."
 }
-settings.onChange = { Menus.setStatus(statusLine, updateProgress ?? idleTitle()) }
-settings.runDoctor = { done in runEngine("doctor", timeout: 60) { done(($0?["checks"] as? [[String: Any]]) ?? []) } }
+settings.onChange = { refreshStatus() }
+settings.runDoctor = { done in runEngine("doctor", timeout: 60, on: .global()) { done(($0?["checks"] as? [[String: Any]]) ?? []) } }
 settings.onUpdateTools = { done in
     show("Updating download tools…", .busy(nil))
     runEngine("update", timeout: 600, on: updater) { answer in
@@ -446,9 +455,10 @@ DispatchQueue.main.async {
         settings.appUpdateButton.isEnabled = progress == nil
         if updateProgress != progress {
             updateProgress = progress
-            Menus.setStatus(statusLine, progress ?? idleTitle())
+            refreshStatus()
         }
     }
+    Updater.shared.busy = { !actions.jobs.isEmpty }
     Updater.shared.start()
 }
 // Keep the browser extension and its helper in step with this version of the app.
@@ -462,7 +472,7 @@ if registered != noErr {
 
 // First launch: a short welcome that picks the folder and connects the browser.
 Onboarding.shared.onFinish = {
-    Menus.setStatus(statusLine, updateProgress ?? idleTitle())
+    refreshStatus()
     Notifier.shared.setup()
 }
 if !Config.shared.setupDone || Config.shared.folder == nil {
