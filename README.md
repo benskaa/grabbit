@@ -27,6 +27,7 @@ This builds Grabbit with Python, yt-dlp, gallery-dl and ffmpeg inside and puts i
 | Browser | What Grabbit saves | Setup |
 |---|---|---|
 | Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Set up browser extension …** |
+| Firefox (also Developer Edition, Nightly) | The post under the pointer | Menu-bar icon → **Set up browser extension …** with Firefox in front. The add-on isn't signed by Mozilla yet, so release Firefox only loads it as a temporary add-on, which is gone after a restart. Developer Edition and Nightly can install it for good with `xpinstall.signatures.required` set to `false`. Without the add-on Grabbit can't see Firefox at all |
 | Safari | The page in front | None. macOS asks once if Grabbit may read Safari's address |
 | Aside | The post under the pointer | None. Needs Aside's command-line tool |
 | Any other app | A copied link or image | Menu-bar icon → **Save copied link** / **Save copied image** |

@@ -2,34 +2,51 @@ import AppKit
 import Foundation
 
 /// Talks to Grabbit's browser extension in Chrome, Arc, Brave, Edge, Vivaldi and other Chromium
-/// browsers, through the grabbit-host helper (see Host/main.swift). Safari, and browsers without
-/// the extension, fall back to the address of the page in front, read with AppleScript.
+/// browsers, and in Firefox, through the grabbit-host helper (see Host/main.swift). Safari, and
+/// Chromium browsers without the extension, fall back to the address of the page in front, read
+/// with AppleScript. Firefox can't be asked with AppleScript, so there it's the extension or nothing.
 enum BrowserBridge {
     static let hostName = "no.wiltrus.grabbit"
     /// Fixed by the "key" in extension/manifest.json.
     static let extensionID = "dmhcohnnkblkdpkflpahappaelgnlgpi"
+    /// Firefox's id for the extension, GECKO_ID in scripts/build-extension.py.
+    static let firefoxExtensionID = "grabbit@wiltrus.no"
+    /// What the extension answers when the browser hasn't given it access to websites.
+    private static let noAccess = "no-host-permission"
+
+    enum Family { case chromium, firefox, safari }
 
     struct Browser {
         let name: String
-        /// Under ~/Library/Application Support. nil when the browser can't run the extension.
+        let family: Family
+        /// Chromium: the browser's folder under ~/Library/Application Support.
         let profile: String?
-        /// The AppleScript expression for the address of the page in front.
-        let urlScript: String
+        /// The AppleScript expression for the address of the page in front, if the browser has one.
+        let urlScript: String?
     }
 
     private static let chromium = "URL of active tab of front window"
+    private static let safari = "URL of current tab of front window"
     static let browsers: [String: Browser] = [
-        "com.google.Chrome": Browser(name: "Chrome", profile: "Google/Chrome", urlScript: chromium),
-        "com.google.Chrome.beta": Browser(name: "Chrome Beta", profile: "Google/Chrome Beta", urlScript: chromium),
-        "com.google.Chrome.canary": Browser(name: "Chrome Canary", profile: "Google/Chrome Canary", urlScript: chromium),
-        "org.chromium.Chromium": Browser(name: "Chromium", profile: "Chromium", urlScript: chromium),
-        "company.thebrowser.Browser": Browser(name: "Arc", profile: "Arc/User Data", urlScript: chromium),
-        "com.brave.Browser": Browser(name: "Brave", profile: "BraveSoftware/Brave-Browser", urlScript: chromium),
-        "com.microsoft.edgemac": Browser(name: "Edge", profile: "Microsoft Edge", urlScript: chromium),
-        "com.vivaldi.Vivaldi": Browser(name: "Vivaldi", profile: "Vivaldi", urlScript: chromium),
-        "com.apple.Safari": Browser(name: "Safari", profile: nil, urlScript: "URL of current tab of front window"),
-        "com.apple.SafariTechnologyPreview": Browser(name: "Safari", profile: nil,
-                                                     urlScript: "URL of current tab of front window"),
+        "com.google.Chrome": Browser(name: "Chrome", family: .chromium, profile: "Google/Chrome", urlScript: chromium),
+        "com.google.Chrome.beta": Browser(name: "Chrome Beta", family: .chromium, profile: "Google/Chrome Beta",
+                                          urlScript: chromium),
+        "com.google.Chrome.canary": Browser(name: "Chrome Canary", family: .chromium, profile: "Google/Chrome Canary",
+                                            urlScript: chromium),
+        "org.chromium.Chromium": Browser(name: "Chromium", family: .chromium, profile: "Chromium", urlScript: chromium),
+        "company.thebrowser.Browser": Browser(name: "Arc", family: .chromium, profile: "Arc/User Data",
+                                              urlScript: chromium),
+        "com.brave.Browser": Browser(name: "Brave", family: .chromium, profile: "BraveSoftware/Brave-Browser",
+                                     urlScript: chromium),
+        "com.microsoft.edgemac": Browser(name: "Edge", family: .chromium, profile: "Microsoft Edge", urlScript: chromium),
+        "com.vivaldi.Vivaldi": Browser(name: "Vivaldi", family: .chromium, profile: "Vivaldi", urlScript: chromium),
+        // All Firefox editions share ~/Library/Application Support/Firefox and Mozilla's host folder.
+        "org.mozilla.firefox": Browser(name: "Firefox", family: .firefox, profile: nil, urlScript: nil),
+        "org.mozilla.firefoxdeveloperedition": Browser(name: "Firefox Developer Edition", family: .firefox,
+                                                       profile: nil, urlScript: nil),
+        "org.mozilla.nightly": Browser(name: "Firefox Nightly", family: .firefox, profile: nil, urlScript: nil),
+        "com.apple.Safari": Browser(name: "Safari", family: .safari, profile: nil, urlScript: safari),
+        "com.apple.SafariTechnologyPreview": Browser(name: "Safari", family: .safari, profile: nil, urlScript: safari),
     ]
 
     static func browser(_ bundleID: String?) -> Browser? { bundleID.flatMap { browsers[$0] } }
@@ -47,7 +64,7 @@ enum BrowserBridge {
 
     // MARK: Asking the extension
 
-    private static var waiting: [String: (Outcome) -> Void] = [:]
+    private static var waiting: [String: (browser: String, done: (Outcome) -> Void)] = [:]
     private static var observing = false
     private static let center = DistributedNotificationCenter.default()
 
@@ -56,15 +73,18 @@ enum BrowserBridge {
         observing = true
         center.addObserver(forName: .init("no.wiltrus.grabbit.result"), object: nil, queue: .main) { note in
             let info = note.userInfo ?? [:]
-            guard let id = info["id"] as? String, let done = waiting[id] else { return }
+            guard let id = info["id"] as? String, let asked = waiting[id] else { return }
             // Several browsers can have the extension. Only the one in front answers for real.
             let from = info["browser"] as? String ?? ""
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
             if !from.isEmpty ? from != front : !(info["focused"] as? Bool ?? false) { return }
             waiting[id] = nil
-            if let link = info["link"] as? String, link.hasPrefix("https://") { done(.link(link)) }
-            else if !(info["error"] as? String ?? "").isEmpty { done(.unreadable) }
-            else { done(.nothing) }
+            let error = info["error"] as? String ?? ""
+            if let link = info["link"] as? String, link.hasPrefix("https://") { asked.done(.link(link)) }
+            // The extension is there but may not read pages. Same as no extension: set it up.
+            else if error == noAccess { fallback(asked.browser, asked.done) }
+            else if !error.isEmpty { asked.done(.unreadable) }
+            else { asked.done(.nothing) }
         }
     }
 
@@ -72,21 +92,26 @@ enum BrowserBridge {
     static func grab(from bundleID: String, done: @escaping (Outcome) -> Void) {
         observe()
         let id = UUID().uuidString
-        waiting[id] = done
+        waiting[id] = (bundleID, done)
         center.postNotificationName(.init("no.wiltrus.grabbit.grab"), object: nil, userInfo: ["id": id],
                                     deliverImmediately: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             guard waiting.removeValue(forKey: id) != nil else { return }
-            // No extension here. The page in front is better than nothing.
-            if let page = pageAddress(of: bundleID) { done(.link(page)) } else { done(.noAnswer) }
+            fallback(bundleID, done)
         }
     }
 
+    /// No extension here. The page in front is better than nothing, where the browser can tell.
+    private static func fallback(_ bundleID: String, _ done: (Outcome) -> Void) {
+        if let page = pageAddress(of: bundleID) { done(.link(page)) } else { done(.noAnswer) }
+    }
+
     /// The address of the page in front, read with AppleScript. macOS asks once for permission.
+    /// nil for browsers without AppleScript, like Firefox.
     static func pageAddress(of bundleID: String) -> String? {
-        guard let browser = browsers[bundleID] else { return nil }
+        guard let expression = browsers[bundleID]?.urlScript else { return nil }
         var error: NSDictionary?
-        let script = NSAppleScript(source: "tell application id \"\(bundleID)\" to get \(browser.urlScript)")
+        let script = NSAppleScript(source: "tell application id \"\(bundleID)\" to get \(expression)")
         let value = script?.executeAndReturnError(&error).stringValue
         return value?.hasPrefix("https://") == true ? value : nil
     }
@@ -107,53 +132,107 @@ enum BrowserBridge {
 
     // MARK: Setup
 
+    private static let support = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support")
     static var hostExecutable: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/grabbit-host") }
     static var extensionFolder: URL { Config.supportFolder.appendingPathComponent("Browser Extension") }
+    static var firefoxExtensionFolder: URL { Config.supportFolder.appendingPathComponent("Browser Extension (Firefox)") }
+    /// The same Firefox extension as one file, for Developer Edition and Nightly.
+    static var firefoxPackage: URL { Config.supportFolder.appendingPathComponent("Grabbit for Firefox.xpi") }
 
-    /// Tells every installed Chromium browser where grabbit-host is. Safe to run at every launch.
+    private static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// Tells every installed Chromium browser, and Firefox, where grabbit-host is. Safe to run at every launch.
     static func installHosts() {
         guard FileManager.default.isExecutableFile(atPath: hostExecutable.path) else { return }
-        let manifest: [String: Any] = [
+        let base: [String: Any] = [
             "name": hostName,
             "description": "Grabbit",
             "path": hostExecutable.path,
             "type": "stdio",
-            "allowed_origins": ["chrome-extension://\(extensionID)/"],
         ]
-        guard let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
-        else { return }
-        let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         // Arc reads Chrome's folder too on some versions, so both are written when they exist.
-        for profile in Set(browsers.values.compactMap(\.profile)) {
-            let browserFolder = support.appendingPathComponent(profile)
-            guard FileManager.default.fileExists(atPath: browserFolder.path) else { continue }
-            let folder = browserFolder.appendingPathComponent("NativeMessagingHosts")
-            let file = folder.appendingPathComponent(hostName + ".json")
-            if (try? Data(contentsOf: file)) == data { continue }
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try? data.write(to: file)
+        let chromiumProfiles = Set(browsers.values.filter { $0.family == .chromium }.compactMap(\.profile))
+        for profile in chromiumProfiles where exists(support.appendingPathComponent(profile)) {
+            writeHost(base.merging(["allowed_origins": ["chrome-extension://\(extensionID)/"]]) { $1 },
+                      into: support.appendingPathComponent(profile))
+        }
+        // Every Firefox edition reads ~/Library/Application Support/Mozilla/NativeMessagingHosts.
+        if exists(support.appendingPathComponent("Firefox")) {
+            writeHost(base.merging(["allowed_extensions": [firefoxExtensionID]]) { $1 },
+                      into: support.appendingPathComponent("Mozilla"))
         }
     }
 
-    /// Copies the extension out of the app, to a folder the browser can load and keep.
-    static func copyExtension() {
-        guard let bundled = Bundle.main.resourceURL?.appendingPathComponent("extension"),
-              FileManager.default.fileExists(atPath: bundled.path) else { return }
-        let manifest = { (url: URL) in try? Data(contentsOf: url.appendingPathComponent("manifest.json")) }
-        let same = manifest(bundled) == manifest(extensionFolder) &&
-            (try? Data(contentsOf: bundled.appendingPathComponent("generated/sites.js"))) ==
-            (try? Data(contentsOf: extensionFolder.appendingPathComponent("generated/sites.js")))
-        if same { return }
-        try? FileManager.default.removeItem(at: extensionFolder)
-        try? FileManager.default.createDirectory(at: Config.supportFolder, withIntermediateDirectories: true)
-        try? FileManager.default.copyItem(at: bundled, to: extensionFolder)
+    private static func writeHost(_ manifest: [String: Any], into browserFolder: URL) {
+        guard let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
+        else { return }
+        let folder = browserFolder.appendingPathComponent("NativeMessagingHosts")
+        let file = folder.appendingPathComponent(hostName + ".json")
+        if (try? Data(contentsOf: file)) == data { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: file)
     }
 
-    /// Walks the user through loading the extension.
+    /// Copies the extensions out of the app, to folders the browsers can load and keep.
+    static func copyExtension() {
+        copy("extension", to: extensionFolder)
+        copy("extension-firefox", to: firefoxExtensionFolder)
+        copy("extension-firefox.xpi", to: firefoxPackage)
+    }
+
+    private static func copy(_ resource: String, to target: URL) {
+        guard let bundled = Bundle.main.resourceURL?.appendingPathComponent(resource), exists(bundled) else { return }
+        // A folder is compared by the files that matter, a single file (the .xpi) by itself.
+        let isFolder = (try? bundled.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+        let files = isFolder ? ["manifest.json", "background.js", "popup.js", "popup.html", "generated/core.js",
+                                "generated/sites.js"] : [""]
+        let same = files.allSatisfy { file in
+            let read = { (url: URL) in try? Data(contentsOf: file.isEmpty ? url : url.appendingPathComponent(file)) }
+            return read(bundled) == read(target)
+        }
+        if same && exists(target) { return }
+        try? FileManager.default.removeItem(at: target)
+        try? FileManager.default.createDirectory(at: Config.supportFolder, withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: bundled, to: target)
+    }
+
+    private static func installed(_ family: Family) -> Bool {
+        if family == .firefox && exists(support.appendingPathComponent("Firefox")) { return true }
+        return browsers.contains { id, browser in
+            browser.family == family && NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil
+        }
+    }
+
+    /// Walks the user through loading the extension, in the browser in front if it's one that can.
     static func showSetup() {
+        // Clicking the menu-bar icon leaves the browser in front. From Settings, Grabbit is.
+        let front = browser(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)?.family
         copyExtension()
         installHosts()
         NSApp.activate(ignoringOtherApps: true)
+        switch front {
+        case .chromium: showChromiumSetup()
+        case .firefox: showFirefoxSetup()
+        default:
+            let chromium = installed(.chromium), firefox = installed(.firefox)
+            if firefox && !chromium { return showFirefoxSetup() }
+            if !firefox { return showChromiumSetup() }
+            let alert = NSAlert()
+            alert.messageText = "Which browser?"
+            alert.informativeText = "Grabbit's extension works in Chrome, Arc, Brave, Edge, Vivaldi and Firefox."
+            alert.addButton(withTitle: "Chrome, Arc, Brave …")
+            alert.addButton(withTitle: "Firefox")
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: showChromiumSetup()
+            case .alertSecondButtonReturn: showFirefoxSetup()
+            default: break
+            }
+        }
+    }
+
+    private static func showChromiumSetup() {
         let alert = NSAlert()
         alert.messageText = "Add Grabbit to your browser"
         alert.informativeText = """
@@ -175,5 +254,29 @@ enum BrowserBridge {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("chrome://extensions", forType: .string)
         NSWorkspace.shared.activateFileViewerSelecting([extensionFolder])
+    }
+
+    private static func showFirefoxSetup() {
+        let alert = NSAlert()
+        alert.messageText = "Add Grabbit to Firefox"
+        alert.informativeText = """
+            1. Click Continue. Grabbit copies an address and shows the extension folder in Finder.
+            2. Paste the address in Firefox's address bar and press Return.
+            3. Click Load Temporary Add-on … and choose manifest.json in the folder Grabbit showed you.
+            4. If Grabbit's icon in the toolbar shows a red !, click it, then Allow on all sites.
+
+            Then point at a post and press \(Config.shared.shortcut.display).
+
+            Firefox removes the add-on when it quits, because Mozilla hasn't signed it yet. Repeat steps 2–3 after each restart.
+
+            Firefox Developer Edition and Nightly can keep it: set xpinstall.signatures.required to false in about:config, then install "Grabbit for Firefox.xpi" (next to the folder) from about:addons → gear menu → Install Add-on From File.
+            """
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("about:debugging#/runtime/this-firefox", forType: .string)
+        let shown = [firefoxExtensionFolder, firefoxPackage].filter(exists)
+        NSWorkspace.shared.activateFileViewerSelecting(shown.isEmpty ? [firefoxExtensionFolder] : shown)
     }
 }
