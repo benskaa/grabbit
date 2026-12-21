@@ -8,10 +8,11 @@ Works on any website: point at a picture or a video and that file is saved. Inst
 
 Point at a post in a feed and that post is saved. Otherwise the page you are on is saved. On other sites, Grabbit saves the largest version of the picture under the pointer, or the video. Images keep full resolution. Video is saved as H.264 MP4, so it opens in Premiere and QuickTime.
 
-What was grabbed gets a thin outline in the page for half a second. While a video downloads, the menu bar shows how far it is (↓ 42%). **Cancel Download** in the menu stops it.
+What was grabbed gets a thin outline in the page for half a second. While a video downloads, a small badge on the rabbit in the menu bar fills up, and the menu says how far it is. When it’s saved, the rabbit ducks and pops up with a check mark. **Cancel Download** in the menu stops it.
 
 ## History and folders
-- **History** (**Recent** → **Show All History …** in the menu) shows everything Grabbit saved, newest first, with the site, the account and the date. Search by site, account or file name. Drag a thumbnail into Finder, Premiere or Photoshop to use the file. Double-click opens it, Space shows it in Quick Look. Right-click to show it in Finder, open the post it came from, copy a credit line (*Photo: @natgeo / Instagram*) or remove it from the history. The history keeps the last 500 grabs and forgets files you have deleted.
+- **History** (**Recent** → **Show All in History** in the menu) shows everything Grabbit saved, newest first, with the site, the account and the date. Search by site, account or file name. Drag a thumbnail into Finder, Premiere or Photoshop to use the file. Right-click to show it in Finder, open the post it came from, copy a credit line (*Photo: @natgeo / Instagram*) or remove it from the history. The history keeps the last 500 grabs and forgets files you have deleted.
+- In **History**, the arrows move, Return opens, Space shows Quick Look, Delete removes from the history (never the file, and ⌘Z undoes it), ⌘F searches and Escape shows everything again.
 - **Recent** in the menu shows the last five. Click one to show it in Finder.
 - **Save To** in the menu switches between the folders you have saved to lately, one per project. The next grab goes to the folder with the check mark.
 
@@ -26,14 +27,14 @@ What was grabbed gets a thin outline in the page for half a second. While a vide
 
 ## Updating
 
-Grabbit checks GitHub daily. Click the notification to update and restart, or choose **Check for Updates** in Settings or the menu bar. Grabbit verifies the disk image against the checksum in the same release. **Update download tools** in Settings updates the downloaders separately.
+Grabbit checks GitHub daily. Click the notification to update and restart, or choose **Check for Updates** in Settings or the menu bar. Grabbit verifies the disk image against the checksum in the same release. **Update** next to **Download tools** in Settings updates the downloaders separately.
 
 ## Browsers
 
 | Browser | What Grabbit saves | Setup |
 |---|---|---|
-| Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Settings …** → **Set up …** |
-| Firefox | The post under the pointer | Menu-bar icon → **Settings …** → **Set up …** → **Firefox**. Repeat after each Firefox restart. Without the extension, copy the link and use **Save from Clipboard**. |
+| Chrome, Arc, Brave, Edge, Vivaldi | The post under the pointer | Add the extension once: menu-bar icon → **Settings…** → **Set Up…** |
+| Firefox | The post under the pointer | Menu-bar icon → **Settings…** → **Set Up…** → **Firefox**. Repeat after each Firefox restart. Without the extension, copy the link and use **Save from Clipboard**. |
 | Safari | The page in front | None. macOS asks once if Grabbit may read Safari's address |
 | Aside | The post under the pointer | If the shortcut doesn’t work, copy the link and use **Save from Clipboard** |
 | Any other app | A copied link or image | Menu-bar icon → **Save from Clipboard** |
@@ -41,16 +42,16 @@ Grabbit checks GitHub daily. Click the notification to update and restart, or ch
 The extension only talks to the Grabbit app on your Mac. It reads the page when you press the shortcut, never otherwise, and sends nothing anywhere else.
 
 ## Settings
-Menu-bar icon → **Settings …**
+Menu-bar icon → **Settings…**
 - **Shortcut:** click it and press the keys you want. Grabbit tells you if another app already uses them.
 - **Save to:** the folder for everything Grabbit saves. Asked on first launch.
-- **File names:** *Date, site and post* (`2026-12-21_Instagram_C0ffee_01.jpg`), or with the account when the site tells it (`2026-12-21_@natgeo_Instagram_C0ffee_01.jpg`, or the account first). Grabbit knows a post it already has under any of them.
+- **File names:** *Date and site* (`2026-12-21_Instagram_C0ffee_01.jpg`), or with the account when the site tells it (`2026-12-21_@natgeo_Instagram_C0ffee_01.jpg`, or the account first). Grabbit knows a post it already has under any of them.
 - **Video quality:** *Compatible* is H.264 up to 1080p. *Best available* can be VP9 or AV1 in 4K.
 - **Browser:** shows where the extension is connected.
 - **Use login:** for posts that need you to be logged in, like private Instagram accounts. Pick the browser you're logged in with, and Grabbit borrows its cookies while downloading. Off by default. macOS may ask once for access to that browser's Keychain item. Leave it off for public posts.
-- **Notifications:** one when a download finishes or fails. A failed one says why.
-- **Start at login.**
-- **Download tools:** shows whether Grabbit is ready to save. Grabbit checks for download fixes once a week. **Update download tools** does it now.
+- **Notify me when a grab finishes or fails.** A failed one says why.
+- **Start Grabbit when I log in.**
+- **Download tools:** shows whether Grabbit is ready to save. Grabbit checks for download fixes once a week. **Update** does it now.
 
 ## Limits
 - DRM-protected video can't be downloaded.
@@ -80,7 +81,7 @@ scripts/build-app.sh --no-tools             # quick build into build/Grabbit.app
 scripts/build-app.sh                        # build with all tools bundled
 scripts/clean-mac-check.sh                  # real picture and video with an empty home and no external tools
 scripts/check-engine.sh                     # the app's side of progress and Cancel, with a stand-in engine
-scripts/render-previews.sh                  # History window, Settings and menus offscreen into build/previews
+scripts/render-previews.sh                  # every window and the menu-bar icon offscreen into build/previews, and a check of the keys
 ```
 
 | Path | What it is |
@@ -97,7 +98,7 @@ scripts/render-previews.sh                  # History window, Settings and menus
 `scripts/release.sh` builds one DMG per processor type into `build/`. With an Apple Developer ID it also signs and notarizes them (see `scripts/notarize.sh`). It never publishes anything. The exact versions of the bundled tools, with checksums, are in `scripts/tools.json`.
 
 ## Uninstall
-Turn off "Start at login" in Settings, quit Grabbit, then:
+Turn off "Start Grabbit when I log in" in Settings, quit Grabbit, then:
 ```
 rm -rf ~/Applications/Grabbit.app /Applications/Grabbit.app "$HOME/Library/Application Support/Grabbit"
 rm -f "$HOME/Library/Application Support/"*/NativeMessagingHosts/no.wiltrus.grabbit.json \

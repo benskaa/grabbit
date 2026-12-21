@@ -1,6 +1,8 @@
 #!/bin/zsh
-# Draws the History window and the Save To and Recent menus offscreen with made-up grabs, into
-# build/previews/. Doesn't start Grabbit or show anything on screen.
+# Draws every step of the welcome window, the menu-bar icon's states, the History window and Settings
+# offscreen, in light and dark, and lists the menus, with made-up grabs, into build/previews/. Also
+# checks the keys in History and the first grab in the welcome window. Doesn't start Grabbit or show
+# anything on screen, and has its own empty home folder, so your settings and history aren't touched.
 set -euo pipefail
 setopt extended_glob
 cd "${0:A:h}/.."
@@ -15,4 +17,6 @@ if command -v ffmpeg >/dev/null; then
     ffmpeg -nostdin -v error -y -f lavfi -i "testsrc2=size=1280x720:rate=25" -t 42 -pix_fmt yuv420p \
         -c:v libx264 -preset ultrafast "$SAMPLES/clip.mp4" && VIDEO=("$PWD/$SAMPLES/clip.mp4")
 fi
-build/obj/preview "$PWD/$OUT" "$PWD/$SAMPLES/files" $VIDEO
+PREVIEW_HOME=$PWD/build/obj/preview-home
+rm -rf "$PREVIEW_HOME"; mkdir -p "$PREVIEW_HOME"
+CFFIXED_USER_HOME=$PREVIEW_HOME build/obj/preview "$PWD/$OUT" "$PWD/$SAMPLES/files" $VIDEO

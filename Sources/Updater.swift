@@ -189,7 +189,7 @@ final class Updater: NSObject {
 
     private func check(automatic: Bool) {
         guard progress == nil else { return }
-        if !automatic { progress = "Checking for updates …" }
+        if !automatic { progress = "Checking for updates…" }
         guard !checking else { return }
         checking = true
         Task {
@@ -234,7 +234,7 @@ final class Updater: NSObject {
 
     private func install(_ release: UpdateFiles.Release) {
         guard progress == nil else { return }
-        progress = "Downloading update …"
+        progress = "Downloading update…"
         Task {
             let files = FileManager.default
             let installed = Bundle.main.bundleURL
@@ -247,7 +247,7 @@ final class Updater: NSObject {
                 let permissions = [FileAttributeKey.posixPermissions: 0o700]
                 try files.createDirectory(at: temp, withIntermediateDirectories: false, attributes: permissions)
                 let dmg = try await UpdateFiles.download(release, into: temp)
-                progress = "Installing update …"
+                progress = "Installing update…"
                 do {
                     guard files.isWritableFile(atPath: parent.path) else {
                         throw CocoaError(.fileWriteNoPermission)

@@ -43,53 +43,70 @@ var downloadProgress: Double?
 var downloadStage: String?
 let statusLine = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
 
-func idleTitle() -> String { "Point at a post and press \(Config.shared.shortcut.display)" }
+func idleTitle() -> String { "Point at a picture or video and press \(Config.shared.shortcut.display)" }
 
-/// Next to the icon while downloads run: "↓ 42%" for the running one, "+1" for each one waiting.
-func busySymbol() -> String {
-    let waiting = pending > 1 ? " +\(pending - 1)" : ""
-    if downloadStage == "convert" { return " ↓ …" + waiting }
-    if let downloadProgress { return " ↓ \(Int(downloadProgress))%" + waiting }
-    return " ↓\(pending)"
+// The rabbit from the app icon, in its own black and white, so it matches the logo.
+let rabbit = MenuBarRabbit(button: item.button, rabbit: NSImage(named: "MenuBarIcon")
+    ?? NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: nil)!)
+item.button?.setAccessibilityLabel("Grabbit")
+
+/// The running download, on the icon's badge: how much has arrived, or just that it works.
+func busyMark() -> MenuBarRabbit.Mark {
+    .busy(downloadStage == "convert" ? nil : downloadProgress.map { $0.rounded(.down) / 100 })
 }
+
+/// A check mark or a warning stays on the icon this long, also when the next download is running.
+var markHeldUntil = Date.distantPast
 
 /// Shows the running download's progress in the menu bar and the menu.
 func showProgress() {
     guard pending > 0 else { return }
-    item.button?.title = busySymbol()
-    guard updateProgress == nil else { return }
+    if Date() >= markHeldUntil { rabbit.show(busyMark()) }
+    let waiting = pending > 1 ? ", \(pending - 1) more waiting" : ""
+    var message: String?
     if downloadStage == "convert" {
-        statusLine.title = "Converting video to H.264 …"
+        message = "Converting video to H.264…" + waiting
     } else if let downloadProgress {
-        statusLine.title = "Downloading … \(Int(downloadProgress))%"
+        message = "Downloading… \(Int(downloadProgress))%" + waiting
     }
+    guard let message else { return }
+    if updateProgress == nil { Menus.setStatus(statusLine, message) }
+    item.button?.toolTip = message
+    Onboarding.shared.status(message, failed: false)
 }
 
-/// Shows a message in the menu and a short symbol next to the icon.
-func show(_ message: String, _ symbol: String) {
+/// Shows a message in the menu and a mark on the icon.
+func show(_ message: String, _ mark: MenuBarRabbit.Mark) {
     revision += 1
     let id = revision
-    statusLine.title = updateProgress ?? message
+    let result = mark == .saved || mark == .failed
+    Menus.setStatus(statusLine, updateProgress ?? message)
     item.button?.toolTip = message
-    item.button?.title = pending > 0 ? busySymbol() : " " + symbol
-    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+    item.button?.setAccessibilityValue(message)
+    if result {
+        markHeldUntil = Date().addingTimeInterval(1.2)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        // Two in a row should both move.
+        rabbit.show(.none)
+    }
+    rabbit.show(mark)
+    Onboarding.shared.status(message, failed: mark == .failed)
+    if result && pending > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if revision == id && pending > 0 { rabbit.show(busyMark()) }
+        }
+    }
+    // Long enough to open the menu and read why it didn't work.
+    DispatchQueue.main.asyncAfter(deadline: .now() + (mark == .failed ? 10 : 5)) {
         if revision == id && pending == 0 {
-            item.button?.title = ""
-            statusLine.title = updateProgress ?? idleTitle()
+            rabbit.show(.none)
+            item.button?.toolTip = nil
+            item.button?.setAccessibilityValue(nil)
+            Menus.setStatus(statusLine, updateProgress ?? idleTitle())
         }
     }
 }
-item.button?.image = {
-    // The rabbit from the app icon, in its own black and white, so it matches the logo.
-    if let icon = NSImage(named: "MenuBarIcon") {
-        icon.isTemplate = false
-        icon.size = NSSize(width: 20 * icon.size.width / max(icon.size.height, 1), height: 20)
-        icon.accessibilityDescription = "Grabbit"
-        return icon
-    }
-    return NSImage(systemSymbolName: "bookmark.fill", accessibilityDescription: "Grabbit")
-}()
-item.button?.imagePosition = .imageLeading
 
 func linkData(_ clip: NSPasteboard) -> Data? {
     guard let s = clip.string(forType: .URL) ?? clip.string(forType: .string),
@@ -144,18 +161,18 @@ class Actions: NSObject {
             return
         }
         guard front == "at.studio.AsideBrowser" else {
-            show("Press the shortcut in your browser, or copy a link and choose Save from Clipboard", "Open a browser")
+            show("Press the shortcut in your browser, or copy a link and choose Save from Clipboard.", .failed)
             NSSound.beep()
             return
         }
         guard FileManager.default.isExecutableFile(atPath: asideCLI.path), let script = captureScript() else {
-            show("Grabbit can’t connect to Aside. Copy the link and choose Save from Clipboard.", "Aside?")
+            show("Grabbit can’t connect to Aside. Copy the link and choose Save from Clipboard.", .failed)
             NSSound.beep()
             return
         }
         guard !capturing else { NSSound.beep(); return }
         capturing = true
-        show("Finding post in Aside …", "…")
+        show("Looking in Aside…", .busy(nil))
         // Read the pointer right away, even while the previous download is running.
         DispatchQueue.global(qos: .userInitiated).async {
             let cli = Process(), output = Pipe()
@@ -184,7 +201,7 @@ class Actions: NSObject {
                 self.capturing = false
                 guard let link = result else {
                     show(failed ? Quips.say("noAnswer", "Aside isn't answering. Is it running?")
-                                : Quips.say("nothing", "Point right at the picture or video."), "!")
+                                : Quips.say("nothing", "Point right at the picture or video."), .failed)
                     NSSound.beep()
                     return
                 }
@@ -199,23 +216,23 @@ class Actions: NSObject {
         guard !capturing else { NSSound.beep(); return }
         capturing = true
         let name = BrowserBridge.browser(bundleID)?.name ?? "the browser"
-        show("Finding post in \(name) …", "…")
+        show("Looking in \(name)…", .busy(nil))
         BrowserBridge.grab(from: bundleID) { outcome in
             self.capturing = false
             switch outcome {
             case .link(let link):
                 self.enqueue(Data(link.utf8), mode: "url", link: link)
             case .nothing:
-                show(Quips.say("nothing", "Point right at the picture or video."), "!")
+                show(Quips.say("nothing", "Point right at the picture or video."), .failed)
                 NSSound.beep()
             case .unreadable:
-                show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), "!")
+                show(Quips.say("unreadable", "\(name) doesn't let extensions read this page."), .failed)
                 NSSound.beep()
             case .noAnswer:
                 let help = BrowserBridge.browser(bundleID)?.family == .safari
                     ? "Allow Grabbit to read Safari in System Settings → Privacy & Security → Automation, or use Save from Clipboard."
-                    : "Open Grabbit Settings and click Set up next to Browser, or use Save from Clipboard."
-                show(Quips.say("noAnswer", help), "Set up")
+                    : "Open Grabbit Settings and click Set Up next to Browser, or use Save from Clipboard."
+                show(Quips.say("noAnswer", help), .failed)
                 NSSound.beep()
             }
         }
@@ -227,7 +244,7 @@ class Actions: NSObject {
     @objc func cancel() {
         guard !jobs.isEmpty else { return }
         jobs.forEach { $0.cancel() }
-        statusLine.title = "Cancelling …"
+        Menus.setStatus(statusLine, "Cancelling…")
     }
 
     func updateCancelItem() {
@@ -253,13 +270,7 @@ class Actions: NSObject {
     }
 
     @objc func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.prompt = "Save here"
-        panel.message = "Where should Grabbit save what you download?"
-        panel.directoryURL = Config.shared.saveFolder
+        let panel = NSOpenPanel.forSaveFolder()
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url { useFolder(url) }
     }
@@ -269,7 +280,7 @@ class Actions: NSObject {
         Config.shared.folder = folder
         Config.shared.save()
         SettingsWindow.shared.reload()
-        show("Saving to \(folder.lastPathComponent)", "→")
+        show("Saving to \(folder.lastPathComponent)", .note("→"))
     }
 
     /// Saves the copied link, or the copied picture when there is no link.
@@ -282,7 +293,7 @@ class Actions: NSObject {
         }) {
             enqueue(png, mode: "png", link: nil)
         } else {
-            show("Copy a link or a picture first", "?")
+            show("Copy a link or a picture first.", .failed)
             NSSound.beep()
         }
     }
@@ -296,7 +307,7 @@ class Actions: NSObject {
         let job = EngineJob(folder: Config.shared.saveFolder)
         jobs.append(job)
         updateCancelItem()
-        show("Saving …", "")
+        show("Saving…", busyMark())
         // save.py stops a stalled download itself, so a long limit here
         // only catches a stuck engine. Big files that keep coming in may take their time.
         runEngine(mode, input: data, timeout: 3 * 3600, job: job, progress: { event in
@@ -315,13 +326,13 @@ class Actions: NSObject {
             self.updateCancelItem()
             if job.isCancelled && answer?["ok"] as? Bool != true {
                 // The user asked for it. No joke, no sound, no notification.
-                show("Download cancelled.", "×")
+                show("Download cancelled.", .note("×"))
                 return
             }
             guard let answer else {
                 let message = Runtime.bundled ? Runtime.reinstall : "Grabbit couldn't run. Try reopening it."
                 let joke = Quips.line("crash")
-                show([joke, message].compactMap { $0 }.joined(separator: " "), "!")
+                show([joke, message].compactMap { $0 }.joined(separator: " "), .failed)
                 Notifier.shared.failed(message, link: link, title: joke)
                 NSSound.beep()
                 return
@@ -331,7 +342,7 @@ class Actions: NSObject {
             let files = answer["files"] as? [String] ?? []
             let reason = answer["reason"] as? String ?? (message.hasPrefix("Already in") ? "already" : nil)
             let joke = (ok && reason != "already") ? nil : Quips.line(ok ? reason : reason ?? "failed")
-            show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? "✓" : "!")
+            show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? .saved : .failed)
             if ok {
                 History.shared.record(files: files,
                                       page: answer["page"] as? String ?? link,
@@ -347,6 +358,7 @@ class Actions: NSObject {
 }
 
 let actions = Actions()
+app.mainMenu = Menus.windowKeys(settings: #selector(Actions.openSettings), target: actions)
 func add(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {
     let entry = menu.addItem(withTitle: title, action: selector, keyEquivalent: key)
     entry.target = actions
@@ -383,11 +395,11 @@ func addSubmenu(_ submenu: NSMenu) {
 addSubmenu(submenus.recent)
 addSubmenu(submenus.saveTo)
 menu.addItem(.separator())
-_ = add("Settings …", #selector(Actions.openSettings), key: ",")
-let updateItem = menu.addItem(withTitle: "Check for Updates …", action: #selector(Updater.performUpdate), keyEquivalent: "")
+_ = add("Settings…", #selector(Actions.openSettings), key: ",")
+let updateItem = menu.addItem(withTitle: "Check for Updates…", action: #selector(Updater.performUpdate), keyEquivalent: "")
 menu.addItem(.separator())
 _ = add("Quit Grabbit", #selector(Actions.quit), key: "q")
-statusLine.title = updateProgress ?? idleTitle()
+Menus.setStatus(statusLine, updateProgress ?? idleTitle())
 
 // MARK: Settings window wiring
 
@@ -399,13 +411,13 @@ settings.tryShortcut = { shortcut in
         ? "\(shortcut.display) is already used by another app or by macOS. Pick another."
         : "That shortcut can't be used (error \(status))."
 }
-settings.onChange = { statusLine.title = updateProgress ?? idleTitle() }
+settings.onChange = { Menus.setStatus(statusLine, updateProgress ?? idleTitle()) }
 settings.runDoctor = { done in runEngine("doctor", timeout: 60) { done(($0?["checks"] as? [[String: Any]]) ?? []) } }
 settings.onUpdateTools = { done in
-    show("Updating download tools …", "↻")
+    show("Updating download tools…", .busy(nil))
     runEngine("update", timeout: 600, on: updater) { answer in
         let message = answer?["message"] as? String ?? Runtime.reinstall
-        show(message, (answer?["ok"] as? Bool ?? false) ? "✓" : "!")
+        show(message, (answer?["ok"] as? Bool ?? false) ? .note("✓") : .failed)
         done()
     }
 }
@@ -429,12 +441,12 @@ DispatchQueue.main.async {
     settings.appUpdateButton.target = Updater.shared
     settings.appUpdateButton.action = #selector(Updater.performUpdate)
     Updater.shared.changed = { title, progress in
-        updateItem.title = progress ?? title + " …"
+        updateItem.title = progress ?? title + "…"
         settings.appUpdateButton.title = progress ?? title
         settings.appUpdateButton.isEnabled = progress == nil
         if updateProgress != progress {
             updateProgress = progress
-            statusLine.title = progress ?? idleTitle()
+            Menus.setStatus(statusLine, progress ?? idleTitle())
         }
     }
     Updater.shared.start()
@@ -445,12 +457,12 @@ BrowserBridge.installHosts()
 Hotkey.onPress = { actions.capture() }
 let registered = Hotkey.register(Config.shared.shortcut)
 if registered != noErr {
-    show("\(Config.shared.shortcut.display) is taken. Open Settings to pick another.", "!")
+    show("\(Config.shared.shortcut.display) is taken. Open Settings to pick another.", .failed)
 }
 
 // First launch: a short welcome that picks the folder and connects the browser.
 Onboarding.shared.onFinish = {
-    statusLine.title = updateProgress ?? idleTitle()
+    Menus.setStatus(statusLine, updateProgress ?? idleTitle())
     Notifier.shared.setup()
 }
 if !Config.shared.setupDone || Config.shared.folder == nil {

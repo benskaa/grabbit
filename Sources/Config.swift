@@ -17,6 +17,13 @@ struct Shortcut: Equatable {
         if modifiers & UInt32(cmdKey) != 0 { text += "⌘" }
         return text + label
     }
+
+    /// Each key on its own, with the name printed on it: ⌃ control, ⌥ option, S.
+    var keys: [(symbol: String, name: String?)] {
+        let modifiers = [(controlKey, "⌃", "control"), (optionKey, "⌥", "option"), (shiftKey, "⇧", "shift"),
+                         (cmdKey, "⌘", "command")].filter { self.modifiers & UInt32($0.0) != 0 }
+        return modifiers.map { ($0.1, $0.2) } + [(label, nil)]
+    }
 }
 
 /// Settings, stored in ~/Library/Application Support/Grabbit/config.json.

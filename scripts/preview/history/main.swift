@@ -1,11 +1,12 @@
-// Draws the History window and the Save To and Recent menus offscreen with made-up grabs, so they
-// can be looked at without starting Grabbit. Built and run by scripts/render-previews.sh.
+// Draws Grabbit's windows and menu-bar icon offscreen with made-up grabs, so they can be looked at
+// without starting Grabbit, and checks the keys. Built and run by scripts/render-previews.sh, from
+// the repo's folder and with CFFIXED_USER_HOME set to an empty folder, so Grabbit's own settings and
+// history are never read or written.
 //
 //   preview <output folder> <sample folder> [video file]
 //
-// Writes history-light.png, history-dark.png, history-search.png, history-empty.png, settings.png
-// and menus.txt.
-// Never shows a window, and never reads or writes Grabbit's own settings or history.
+// Writes welcome-*.png, menubar-*.png, history-*.png and settings-*.png in light and dark, and
+// menus.txt. Never shows a window.
 import AppKit
 
 let arguments = CommandLine.arguments
@@ -16,10 +17,72 @@ guard arguments.count >= 3 else {
 let out = URL(fileURLWithPath: arguments[1])
 let samples = URL(fileURLWithPath: arguments[2])
 let video = arguments.count > 3 ? URL(fileURLWithPath: arguments[3]) : nil
+let home = FileManager.default.homeDirectoryForCurrentUser
+guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"].map({ home.path == URL(fileURLWithPath: $0).path }) == true else {
+    FileHandle.standardError.write("Set CFFIXED_USER_HOME to an empty folder first.\n".data(using: .utf8)!)
+    exit(2)
+}
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 try? FileManager.default.createDirectory(at: samples, withIntermediateDirectories: true)
+
+Rabbit.logo = { NSImage(contentsOfFile: "assets/appicon-1024.png") }
+
+var failures = 0
+func check(_ ok: Bool, _ what: String) {
+    print((ok ? "ok    " : "FAIL  ") + what)
+    if !ok { failures += 1 }
+}
+
+func wait(_ seconds: TimeInterval) {
+    let until = Date().addingTimeInterval(seconds)
+    while Date() < until { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+}
+
+func write(_ rep: NSBitmapImageRep, _ name: String) {
+    let file = out.appendingPathComponent(name)
+    try? rep.representation(using: .png, properties: [:])?.write(to: file)
+    print(file.path)
+}
+
+/// The glass behind toolbar items is made by the window server from what's on screen. Offscreen it
+/// comes out as a white blob, also in a plain window with Apple's own search item. So it's hidden
+/// while drawing, and a flat pill stands in for it.
+func replaceGlass(in view: NSView) {
+    if String(describing: type(of: view)) == "NSGlassEffectView", !view.isHidden, let parent = view.superview {
+        let pill = NSBox(frame: view.frame)
+        pill.boxType = .custom
+        pill.cornerRadius = view.frame.height / 2
+        pill.borderColor = .separatorColor
+        pill.fillColor = .quaternaryLabelColor.withAlphaComponent(0.06)
+        view.isHidden = true
+        parent.addSubview(pill, positioned: .below, relativeTo: view)
+    }
+    view.subviews.forEach(replaceGlass)
+}
+
+/// Draws a window with its title bar and toolbar, in light and dark.
+func snap(_ window: NSWindow, _ name: String) {
+    for dark in [false, true] {
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView?.layoutSubtreeIfNeeded()
+        wait(0.4)
+        guard let view = window.contentView?.superview else { return }
+        replaceGlass(in: view)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        write(rep, "\(name)-\(dark ? "dark" : "light").png")
+    }
+}
+
+func press(_ code: UInt16, _ text: String = "", in window: NSWindow) {
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                 windowNumber: window.windowNumber, context: nil, characters: text,
+                                 charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+    (window.firstResponder ?? window).keyDown(with: event)
+}
 
 /// A made-up photo: a soft gradient sky, a horizon and a sun, in the given size.
 func samplePicture(_ name: String, width: Int, height: Int, hue: CGFloat) -> String {
@@ -97,74 +160,142 @@ let window = controller.window!
 window.setFrameAutosaveName("")
 window.setContentSize(NSSize(width: 880, height: 600))
 
-/// Lets thumbnails, durations and layout arrive.
-func settle(_ seconds: TimeInterval) {
-    let until = Date().addingTimeInterval(seconds)
-    while Date() < until { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
-    window.contentView?.layoutSubtreeIfNeeded()
-    controller.collection.layoutSubtreeIfNeeded()
-}
-
-func render(_ name: String, dark: Bool) {
-    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    settle(0.6)
-    // The frame view holds the title bar and toolbar too.
-    guard let view = window.contentView?.superview ?? window.contentView,
-          let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-    view.cacheDisplay(in: view.bounds, to: rep)
-    let file = out.appendingPathComponent(name)
-    try? rep.representation(using: .png, properties: [:])?.write(to: file)
-    print(file.path)
-}
-
 controller.reload()
-settle(3)  // Quick Look thumbnails are made in the background.
+wait(3)  // Quick Look thumbnails are made in the background.
+window.makeFirstResponder(controller.collection)
 controller.collection.selectItems(at: [IndexPath(item: 1, section: 0)], scrollPosition: [])
-render("history-light.png", dark: false)
-render("history-dark.png", dark: true)
-controller.collection.deselectAll(nil)
+(controller.collection.item(at: 2)?.view as? CellView)?.hovered = true
+snap(window, "history")
+(controller.collection.item(at: 2)?.view as? CellView)?.hovered = false
 controller.search("insta")
-render("history-search.png", dark: false)
+snap(window, "history-search")
+controller.search("cat videos")
+snap(window, "history-nomatch")
+
+// The keys.
+var selection: [Int] { controller.collection.selectionIndexPaths.map(\.item).sorted() }
+press(53, "\u{1b}", in: window)
+check(controller.shown.count == history.grabs.count, "Escape shows everything again after a search")
+controller.collection.deselectAll(nil)
+press(124, "\u{f703}", in: window)
+check(selection == [0], "an arrow starts at the first grab")
+press(124, "\u{f703}", in: window)
+check(selection == [1], "right arrow moves on: \(selection)")
+press(125, "\u{f701}", in: window)
+check(selection == [5], "down arrow goes a row down: \(selection)")
+let second = history.grabs[5].id
+let total = history.grabs.count
+press(51, "\u{7f}", in: window)
+check(history.grabs.count == total - 1 && !history.grabs.contains { $0.id == second } && selection == [5],
+      "Delete removes the grab from the history and selects the next")
+window.undoManager?.undo()
+check(history.grabs.count == total && history.grabs[5].id == second && selection == [5], "undo puts it back in its place")
+history.record(files: history.grabs[2].files, page: nil, site: nil, account: nil)
+controller.reload()
+check(controller.selected.map(\.id) == [second], "a new grab keeps the selection")
+press(53, "\u{1b}", in: window)
+check(selection.isEmpty, "Escape clears the selection")
+controller.find(nil)
+check(window.firstResponder is NSTextView, "⌘F goes to the search field")
+_ = controller.control(controller.searchField!, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown))
+check(window.firstResponder === controller.collection && selection == [0], "down arrow leaves the search for the grid")
 
 // Dragging the Instagram post puts all three files on the pasteboard, as file URLs.
+let carousel = history.grabs.firstIndex { $0.files.count == 3 }!
 let drag = NSPasteboard(name: NSPasteboard.Name("GrabbitPreviewDrag"))
 controller.search("")
-_ = controller.collectionView(controller.collection, writeItemsAt: [IndexPath(item: 0, section: 0)], to: drag)
+_ = controller.collectionView(controller.collection, writeItemsAt: [IndexPath(item: carousel, section: 0)], to: drag)
 let dragged = (drag.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
 drag.releaseGlobally()
 
 let empty = HistoryWindow(history: History(file: samples.appendingPathComponent("empty.json"), grabs: []))
 empty.build()
 empty.window!.setFrameAutosaveName("")
-empty.window!.setContentSize(NSSize(width: 640, height: 400))
+empty.window!.setContentSize(NSSize(width: 640, height: 420))
 empty.reload()
-do {
-    let window = empty.window!
-    window.appearance = NSAppearance(named: .aqua)
-    window.contentView?.layoutSubtreeIfNeeded()
-    if let view = window.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("history-empty.png"))
-        print(out.appendingPathComponent("history-empty.png").path)
-    }
-}
+snap(empty.window!, "history-empty")
 
-// The settings window, with this Mac's settings (read, never saved).
+// The settings window, with the settings of a first run.
+let settings = SettingsWindow.shared
+settings.runDoctor = { $0([["ok": true]]) }
+settings.build()
+settings.refresh()
+settings.checkTools()
+wait(1)
+snap(settings.window!, "settings")
+
+// The welcome window, step by step. The browsers are made up, so it looks the same on every Mac.
+let welcome = Onboarding.shared
+let globe = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)!
+let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")
+    .map { NSWorkspace.shared.icon(forFile: $0.path) } ?? globe
+welcome.browsersToSetUp = { [.init(name: "Chrome", icon: chrome), .init(name: "Firefox", icon: globe)] }
+let first = History(file: samples.appendingPathComponent("first.json"), grabs: [])
+welcome.prepare(history: first)
+check(welcome.steps == [.hello, .folder, .browser, .grab], "four steps with a browser that needs the extension")
+snap(welcome.window!, "welcome-1-hello")
+welcome.goNext()
+snap(welcome.window!, "welcome-2-folder")
+welcome.goNext()
+snap(welcome.window!, "welcome-3-browser")
+welcome.connected(["Chrome", "Firefox"])
+snap(welcome.window!, "welcome-3-connected")
+welcome.goNext()
+snap(welcome.window!, "welcome-4-grab")
+welcome.status(Quips.say("nothing", "Point right at the picture or video."), failed: true)
+snap(welcome.window!, "welcome-4-missed")
+first.record(files: [grabs[2].files[0]], page: grabs[2].page, site: grabs[2].site, account: grabs[2].account)
+wait(0.6)
+check(welcome.window?.level == .floating, "the last step stays above the browser")
+snap(welcome.window!, "welcome-5-caught")
+first.record(files: [grabs[0].files[0]], page: grabs[0].page, site: grabs[0].site, account: grabs[0].account)
+welcome.goBack()
+press(53, "\u{1b}", in: welcome.window!)
+wait(0.2)
+check(welcome.window == nil && Config.shared.setupDone, "Escape closes the welcome window and keeps the suggested folder")
+welcome.browsersToSetUp = { [] }
+welcome.prepare(history: first)
+check(welcome.steps == [.hello, .folder, .grab], "three steps when Safari is the only browser")
+welcome.window?.close()
+wait(0.2)
+
+// The menu-bar icon: every state on light, dark and coloured menu bars, then each frame of the
+// movement. Four times as large as on screen, with the real size (@2x) at the end of each row.
 do {
-    let settings = SettingsWindow.shared
-    settings.build()
-    settings.refresh(askBrowsers: false)
-    if let window = settings.window {
-        window.appearance = NSAppearance(named: .aqua)
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.setContentSize(window.contentView?.fittingSize ?? window.frame.size)
-        window.contentView?.layoutSubtreeIfNeeded()
-        if let view = window.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent("settings.png"))
-            print(out.appendingPathComponent("settings.png").path)
+    let icon = NSImage(contentsOfFile: "assets/menubar@2x.png")!
+    icon.size = NSSize(width: 17, height: 20)
+    typealias Frame = (mark: MenuBarRabbit.Mark, progress: Double)
+    let states: [Frame] = [(.none, 1), (.busy(nil), 1), (.busy(0.42), 1), (.busy(0.9), 1), (.saved, 1), (.failed, 1), (.note("→"), 1), (.note("×"), 1)]
+    let moves = { (mark: MenuBarRabbit.Mark) -> [Frame] in (0...7).map { (mark, Double($0) / 7) } }
+    let bars: [NSColor] = [NSColor(white: 0.93, alpha: 1), NSColor(white: 0.13, alpha: 1), NSColor(srgbRed: 0.36, green: 0.5, blue: 0.72, alpha: 1)]
+    func strip(_ rows: [(NSColor, [Frame])], _ name: String) {
+        let cell = NSSize(width: 34, height: 28), scale: CGFloat = 8
+        let columns = rows.map { $0.1.count }.max()!
+        let size = NSSize(width: cell.width * CGFloat(columns) + 8 * CGFloat(columns) + 20, height: (cell.height + 1) * CGFloat(rows.count))
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                   colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        for (index, (bar, frames)) in rows.enumerated() {
+            let y = size.height - CGFloat(index + 1) * (cell.height + 1)
+            bar.setFill()
+            NSRect(x: 0, y: y, width: size.width, height: cell.height).fill()
+            for (column, frame) in frames.enumerated() {
+                let image = MenuBarRabbit.image(icon, frame.mark, progress: frame.progress)
+                image.draw(in: NSRect(origin: NSPoint(x: 6 + CGFloat(column) * cell.width, y: y + 3), size: MenuBarRabbit.size))
+                let small = NSSize(width: MenuBarRabbit.size.width / 4, height: MenuBarRabbit.size.height / 4)
+                image.draw(in: NSRect(origin: NSPoint(x: 10 + cell.width * CGFloat(columns) + CGFloat(column) * 8, y: y + 11), size: small))
+            }
         }
+        NSGraphicsContext.restoreGraphicsState()
+        write(rep, name)
     }
+    strip(bars.map { ($0, states) }, "menubar-states.png")
+    strip([(bars[0], moves(.saved)), (bars[1], moves(.saved)), (bars[0], moves(.failed))], "menubar-movement.png")
+    check(Set((states + moves(.saved)).map { MenuBarRabbit.image(icon, $0.mark, progress: $0.progress).size.width }) == [MenuBarRabbit.size.width],
+          "the menu-bar icon has the same width in every state")
 }
 
 // The menus, as text.
@@ -176,7 +307,9 @@ final class Target: NSObject {
     @objc func all(_ sender: Any?) {}
 }
 let target = Target()
-let home = FileManager.default.homeDirectoryForCurrentUser
+for name in ["Documents/Grabbit", "Desktop", "Documents/Grabbit Refs 2", "Pictures"] {
+    try? FileManager.default.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true)
+}
 let folders = ["Documents/Grabbit", "Desktop", "Documents/Grabbit Refs 2", "Pictures"].map { home.appendingPathComponent($0) }
     + [samples, samples.deletingLastPathComponent().appendingPathComponent("Grabbit")]
 let saveTo = NSMenu()
@@ -193,7 +326,12 @@ func describe(_ menu: NSMenu) -> String {
         return "  \(mark) \(item.title)\(off)"
     }.joined(separator: "\n")
 }
+let long = NSMenuItem()
+Menus.setStatus(long, "The rabbit can't see in there yet. Open Grabbit Settings and click Set Up next to Browser, or use Save from Clipboard.")
 let text = """
+A long message at the top of the menu
+\((long.attributedTitle?.string ?? long.title).split(separator: "\n").map { "    " + $0 }.joined(separator: "\n"))
+
 Save To
 \(describe(saveTo))
 
@@ -202,7 +340,7 @@ Recent
 
 \(pruned)
 
-Dragging the first grab puts \(dragged.count) file URLs on the pasteboard:
+Dragging the first Instagram grab puts \(dragged.count) file URLs on the pasteboard:
 \(dragged.map { "  " + $0.lastPathComponent }.joined(separator: "\n"))
 
 Copy Credit for each grab:
@@ -210,3 +348,4 @@ Copy Credit for each grab:
 """
 try? text.write(to: out.appendingPathComponent("menus.txt"), atomically: true, encoding: .utf8)
 print(out.appendingPathComponent("menus.txt").path)
+exit(failures == 0 ? 0 : 1)

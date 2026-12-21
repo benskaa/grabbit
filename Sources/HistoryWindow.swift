@@ -3,8 +3,9 @@ import AVFoundation
 import Quartz
 
 /// Everything Grabbit has saved, as a grid of thumbnails. Drag a thumbnail into Finder, Premiere or
-/// Photoshop to use the file. Double-click opens it, Space shows it in Quick Look, and the context
-/// menu shows it in Finder, opens the post it came from or copies a credit line.
+/// Photoshop to use the file. The context menu opens it, shows it in Finder, opens the post it came
+/// from or copies a credit line. From the keyboard: arrows move, Return opens, Space shows Quick
+/// Look, Delete removes from the history, ⌘F searches and Escape shows everything again.
 final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSearchFieldDelegate,
                            NSCollectionViewDataSource, NSCollectionViewDelegate {
     static let shared = HistoryWindow(history: .shared)
@@ -15,10 +16,12 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
     private(set) var window: NSWindow?
     let collection = GrabCollectionView()
     private let scroll = NSScrollView()
-    private let emptyTitle = NSTextField(labelWithString: "")
-    private let emptyDetail = NSTextField(wrappingLabelWithString: "")
+    private let emptyRabbit = PeekView(rabbitHeight: 118, peek: 0.56, cornerRadius: 18)
+    private let emptyTitle = NSTextField.label("", Look.rounded(20))
+    private let emptyDetail = NSTextField.wrapping("", .systemFont(ofSize: 13), .secondaryLabelColor, width: 340)
     private let emptyView = NSStackView()
-    private var searchField: NSSearchField?
+    private(set) var searchField: NSSearchField?
+    private let undoer = UndoManager()
     private(set) var shown: [Grab] = []
     private var query = ""
     private static let searchItem = NSToolbarItem.Identifier("search")
@@ -35,6 +38,7 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         if window == nil { build() }
         history.prune()
         reload()
+        selectFirst()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(collection)
@@ -61,7 +65,7 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         collection.delegate = self
         collection.isSelectable = true
         collection.allowsMultipleSelection = true
-        collection.backgroundColors = [.controlBackgroundColor]
+        collection.backgroundColors = [.textBackgroundColor]
         collection.register(GrabItem.self, forItemWithIdentifier: GrabItem.identifier)
         // Copy, never move: the file stays in the save folder, and in the history.
         collection.setDraggingSourceOperationMask(.copy, forLocal: false)
@@ -72,19 +76,14 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = true
-        scroll.backgroundColor = .controlBackgroundColor
+        scroll.backgroundColor = .textBackgroundColor
 
-        emptyTitle.font = .systemFont(ofSize: 17, weight: .semibold)
-        emptyTitle.textColor = .secondaryLabelColor
         emptyTitle.alignment = .center
-        emptyDetail.font = .systemFont(ofSize: 13)
-        emptyDetail.textColor = .tertiaryLabelColor
         emptyDetail.alignment = .center
-        emptyDetail.preferredMaxLayoutWidth = 380
         emptyView.orientation = .vertical
         emptyView.spacing = 6
-        emptyView.addArrangedSubview(emptyTitle)
-        emptyView.addArrangedSubview(emptyDetail)
+        for view in [emptyRabbit, emptyTitle, emptyDetail] { emptyView.addArrangedSubview(view) }
+        emptyView.setCustomSpacing(20, after: emptyRabbit)
         emptyView.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView()
@@ -98,7 +97,9 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             emptyView.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             emptyView.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: -20),
-            emptyView.widthAnchor.constraint(lessThanOrEqualToConstant: 400),
+            emptyDetail.widthAnchor.constraint(lessThanOrEqualToConstant: 340),
+            emptyRabbit.widthAnchor.constraint(equalToConstant: 190),
+            emptyRabbit.heightAnchor.constraint(equalToConstant: 104),
         ])
         window.contentView = content
         window.setFrameAutosaveName("GrabbitHistory")
@@ -132,21 +133,25 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
 
     func reload() {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        shown = history.grabs.filter { grab in
+        let found = history.grabs.filter { grab in
             guard !words.isEmpty else { return true }
             let text = grab.searchText
             return words.allSatisfy { text.localizedStandardContains($0) }
         }
+        // A new grab arriving, or a search, keeps what is selected.
+        let kept = Set(selected.map(\.id))
+        shown = found
         collection.reloadData()
+        select(shown.indices.filter { kept.contains(shown[$0].id) }, scroll: false)
         let count = history.grabs.count
-        window?.subtitle = !query.isEmpty ? "\(shown.count) of \(count)" : count == 1 ? "1 grab" : "\(count) grabs"
+        window?.subtitle = !query.isEmpty ? "\(shown.count) of \(count)" : count == 0 ? "" : count == 1 ? "1 grab" : "\(count) grabs"
         emptyView.isHidden = !shown.isEmpty
         if count == 0 {
             emptyTitle.stringValue = "Nothing grabbed yet"
-            emptyDetail.stringValue = "Point at a picture or video in your browser and press \(shortcut). It shows up here."
+            emptyDetail.stringValue = "Point at a picture or video in your browser\nand press \(shortcut). The loot shows up here."
         } else {
-            emptyTitle.stringValue = "No matches"
-            emptyDetail.stringValue = "Nothing from a site, account or file called \u{201C}\(query)\u{201D}."
+            emptyTitle.stringValue = "The rabbit came back empty-handed"
+            emptyDetail.stringValue = "Nothing here matches \u{201C}\(query)\u{201D}.\nPress Escape to see everything."
         }
         if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
             QLPreviewPanel.shared().reloadData()
@@ -167,6 +172,45 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
 
     func controlTextDidChange(_ notification: Notification) {
         if let field = notification.object as? NSSearchField { searched(field) }
+    }
+
+    /// In the search field, Escape clears it, and Return or the down arrow goes to what was found.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.cancelOperation): clear()
+        case #selector(NSResponder.insertNewline), #selector(NSResponder.moveDown): break
+        default: return false
+        }
+        window?.makeFirstResponder(collection)
+        selectFirst()
+        return true
+    }
+
+    /// ⌘F. Reached from the menu through the window's delegate.
+    @objc func find(_ sender: Any?) {
+        guard let searchField else { return }
+        window?.makeFirstResponder(searchField)
+        searchField.selectText(nil)
+    }
+
+    /// Escape: everything is shown again, or nothing is selected.
+    func clear() {
+        if query.isEmpty { collection.deselectAll(nil) } else { search("") }
+    }
+
+    private func select(_ items: [Int], scroll: Bool = true) {
+        collection.deselectAll(nil)
+        let paths = Set(items.map { IndexPath(item: $0, section: 0) })
+        collection.selectItems(at: paths, scrollPosition: scroll ? .nearestHorizontalEdge : [])
+        if scroll, let first = items.min(), let frame = collection.layoutAttributesForItem(at: IndexPath(item: first, section: 0))?.frame {
+            collection.scrollToVisible(frame.insetBy(dx: 0, dy: -20))
+        }
+        selectionChanged()
+    }
+
+    /// So the arrows, Space and Return have something to start from.
+    func selectFirst() {
+        if collection.selectionIndexPaths.isEmpty, !shown.isEmpty { select([0]) }
     }
 
     func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { shown.count }
@@ -226,21 +270,22 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         guard !grabs.isEmpty else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ action: Selector, enabled: Bool = true) {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        func add(_ title: String, _ action: Selector, key: String = "", enabled: Bool = true) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = []
             item.target = self
             item.isEnabled = enabled
         }
         let files = grabs.flatMap(\.existing)
-        add("Open", #selector(openFiles), enabled: !files.isEmpty)
+        add("Open", #selector(openFiles), key: "\r", enabled: !files.isEmpty)
         add("Show in Finder", #selector(showInFinder), enabled: !files.isEmpty)
-        add("Quick Look", #selector(quickLook), enabled: !files.isEmpty)
+        add("Quick Look", #selector(quickLook), key: " ", enabled: !files.isEmpty)
         menu.addItem(.separator())
         add(grabs.count > 1 ? "Open Source Pages" : "Open Source Page", #selector(openPages),
             enabled: grabs.contains { $0.pageURL != nil })
         add(grabs.count > 1 ? "Copy Credits" : "Copy Credit", #selector(copyCredit))
         menu.addItem(.separator())
-        add("Remove from History", #selector(remove))
+        add("Remove from History", #selector(remove), key: "\u{8}")
         return menu
     }
 
@@ -267,10 +312,24 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
     }
 
+    /// Only the history changes, never the files. ⌘Z brings them back.
     @objc func remove() {
-        history.remove(ids: Set(selected.map(\.id)))
+        let grabs = selected
+        guard !grabs.isEmpty else { return }
+        let place = collection.selectionIndexPaths.map(\.item).min() ?? 0
+        undoer.registerUndo(withTarget: self) { window in
+            window.history.restore(grabs)
+            window.reload()
+            let back = Set(grabs.map(\.id))
+            window.select(window.shown.indices.filter { back.contains(window.shown[$0].id) })
+        }
+        history.remove(ids: Set(grabs.map(\.id)))
         reload()
+        // The next one is selected, so Delete can go on.
+        if !shown.isEmpty { select([min(place, shown.count - 1)]) }
     }
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undoer }
 
     @objc func quickLook() {
         guard let panel = QLPreviewPanel.shared() else { return }
@@ -309,7 +368,9 @@ final class GrabCollectionView: NSCollectionView, QLPreviewPanelDataSource, QLPr
         switch Int(event.keyCode) {
         case 36, 76: owner?.openFiles()                          // Return, Enter
         case 49: owner?.quickLook()                              // Space
-        case 51 where command, 117 where command: owner?.remove()  // ⌘⌫, ⌘⌦
+        case 51, 117: owner?.remove()                            // Delete, with or without ⌘
+        case 53: owner?.clear()                                  // Escape
+        case 123...126 where selectionIndexPaths.isEmpty: owner?.selectFirst()
         case 31 where command && event.modifierFlags.contains(.option): owner?.showInFinder()
         default: super.keyDown(with: event)
         }
@@ -336,29 +397,30 @@ final class GrabCollectionView: NSCollectionView, QLPreviewPanelDataSource, QLPr
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        if event.type == .keyDown { keyDown(with: event); return true }
+        // Escape closes the panel itself.
+        if event.type == .keyDown, event.keyCode != 53 { keyDown(with: event); return true }
         return false
     }
 }
 
-/// A grid of fixed-size tiles, centred in the window.
+/// A grid of fixed-size cells, centred in the window.
 final class GridLayout: NSCollectionViewFlowLayout {
-    private let margin: CGFloat = 20
-    private let spacing: CGFloat = 16
+    private let margin: CGFloat = 14
     private var lastWidth: CGFloat = 0
 
     override init() {
         super.init()
         itemSize = GrabItem.size
-        minimumLineSpacing = 22
-        minimumInteritemSpacing = spacing
-        sectionInset = NSEdgeInsets(top: 20, left: margin, bottom: 24, right: margin)
+        minimumLineSpacing = 8
+        minimumInteritemSpacing = 2
+        sectionInset = NSEdgeInsets(top: 14, left: margin, bottom: 20, right: margin)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func prepare() {
         let width = collectionView?.bounds.width ?? 0
+        let spacing = minimumInteritemSpacing
         let columns = max(1, Int((width - 2 * margin + spacing) / (itemSize.width + spacing)))
         let used = CGFloat(columns) * itemSize.width + CGFloat(columns - 1) * spacing
         // Rounded down, so rounding never leaves a column out.
@@ -374,108 +436,98 @@ final class GridLayout: NSCollectionViewFlowLayout {
     }
 }
 
-/// One grab in the grid: its thumbnail, the site and account, and the date.
+/// One grab in the grid, like a print on a contact sheet: the whole picture, uncropped and on a
+/// neutral ground, with the site, the account and the date under it.
 final class GrabItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("GrabItem")
     static let thumbnail = NSSize(width: 188, height: 141)
-    static let size = NSSize(width: 188, height: 141 + 44)
-    private static let dates: DateFormatter = {
+    private static let padding: CGFloat = 9
+    static let size = NSSize(width: thumbnail.width + 2 * padding, height: thumbnail.height + 2 * padding + 42)
+    private static let language = Locale(identifier: "en_" + (Locale.current.region?.identifier ?? "GB"))
+    private static func formatter(_ set: (DateFormatter) -> Void) -> DateFormatter {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_" + (Locale.current.region?.identifier ?? "GB"))
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.doesRelativeDateFormatting = true
+        formatter.locale = language
+        set(formatter)
         return formatter
-    }()
+    }
+    private static let relative = formatter { $0.dateStyle = .medium; $0.timeStyle = .short; $0.doesRelativeDateFormatting = true }
+    private static let thisYear = formatter { $0.setLocalizedDateFormatFromTemplate("dMMMjmm") }
+    private static let older = formatter { $0.setLocalizedDateFormatFromTemplate("dMMMyyyy") }
+
+    /// "Today at 14:05", "19 Dec at 20:42" or "3 Mar 2025": no more than it takes to place it.
+    static func when(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) { return relative.string(from: date) }
+        return (calendar.isDate(date, equalTo: Date(), toGranularity: .year) ? thisYear : older).string(from: date)
+    }
+
     private static var durations: [String: String] = [:]
 
-    private let tile = TileView()
-    private let picture = NSImageView()
-    private let badge = BadgeView()
-    private let titleLabel = NSTextField(labelWithString: "")
-    private let dateLabel = NSTextField(labelWithString: "")
+    private let cell = CellView(frame: NSRect(origin: .zero, size: GrabItem.size))
+    private let titleLabel = NSTextField.label("", .systemFont(ofSize: 12, weight: .semibold))
+    private let dateLabel = NSTextField.label("", .systemFont(ofSize: 11), .secondaryLabelColor)
     private var grabID: String?
 
     override func loadView() {
-        let root = ItemView(frame: NSRect(origin: .zero, size: GrabItem.size))
-        picture.imageScaling = .scaleProportionallyUpOrDown
-        picture.imageAlignment = .alignCenter
-        picture.translatesAutoresizingMaskIntoConstraints = false
-        picture.unregisterDraggedTypes()
-        tile.translatesAutoresizingMaskIntoConstraints = false
-        tile.addSubview(picture)
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        tile.addSubview(badge)
         for label in [titleLabel, dateLabel] {
-            label.lineBreakMode = .byTruncatingTail
-            label.maximumNumberOfLines = 1
             label.translatesAutoresizingMaskIntoConstraints = false
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            root.addSubview(label)
+            cell.addSubview(label)
         }
-        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        titleLabel.textColor = .labelColor
-        dateLabel.font = .systemFont(ofSize: 11)
-        dateLabel.textColor = .secondaryLabelColor
-        root.addSubview(tile)
+        let padding = GrabItem.padding
         NSLayoutConstraint.activate([
-            tile.topAnchor.constraint(equalTo: root.topAnchor),
-            tile.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            tile.widthAnchor.constraint(equalToConstant: GrabItem.thumbnail.width),
-            tile.heightAnchor.constraint(equalToConstant: GrabItem.thumbnail.height),
-            picture.topAnchor.constraint(equalTo: tile.topAnchor, constant: 6),
-            picture.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -6),
-            picture.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 6),
-            picture.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -6),
-            badge.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -8),
-            badge.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -8),
-            titleLabel.topAnchor.constraint(equalTo: tile.bottomAnchor, constant: 7),
-            titleLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 2),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -2),
-            dateLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
+            titleLabel.topAnchor.constraint(equalTo: cell.topAnchor, constant: padding + GrabItem.thumbnail.height + 9),
+            titleLabel.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: padding),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -padding),
+            dateLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             dateLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            dateLabel.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -2),
+            dateLabel.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -padding),
         ])
-        view = root
+        cell.pictureBox = NSRect(x: padding, y: padding, width: GrabItem.thumbnail.width, height: GrabItem.thumbnail.height)
+        cell.setAccessibilityElement(true)
+        cell.setAccessibilityRole(.image)
+        view = cell
     }
 
     override var isSelected: Bool {
-        didSet { tile.selected = isSelected }
+        didSet { cell.selected = isSelected }
     }
 
     override var highlightState: NSCollectionViewItem.HighlightState {
-        didSet { tile.highlighted = highlightState == .forSelection }
+        didSet { cell.highlighted = highlightState == .forSelection }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        cell.hovered = false
     }
 
     func show(_ grab: Grab, scale: CGFloat) {
         grabID = grab.id
         titleLabel.stringValue = grab.title
-        dateLabel.stringValue = GrabItem.dates.string(from: grab.date)
+        dateLabel.stringValue = GrabItem.when(grab.date)
         let files = grab.existing
-        view.toolTip = ([grab.credit] + files.map(\.lastPathComponent)).joined(separator: "\n")
-        tile.selected = isSelected
-        tile.missing = files.isEmpty
-        picture.image = nil
-        picture.imageScaling = .scaleProportionallyUpOrDown
-        picture.contentTintColor = nil
-        if files.isEmpty {
-            // On a drive that isn't connected now.
-            picture.imageScaling = .scaleNone
-            picture.contentTintColor = .tertiaryLabelColor
-            picture.image = NSImage(systemSymbolName: "externaldrive.badge.xmark", accessibilityDescription: "Not available")?
-                .withSymbolConfiguration(.init(pointSize: 30, weight: .light))
-            view.toolTip = grab.credit + "\nThe drive with this file isn't connected."
-        }
+        cell.toolTip = files.isEmpty ? grab.credit + "\nThe drive with this file isn’t connected."
+            : ([grab.credit] + files.map(\.lastPathComponent)).joined(separator: "\n")
+        cell.setAccessibilityLabel([
+            grab.title, files.count > 1 ? "\(files.count) files" : grab.isVideo ? "video" : "picture", dateLabel.stringValue,
+            files.isEmpty ? "drive not connected" : nil].compactMap { $0 }.joined(separator: ", "))
+        cell.selected = isSelected
+        cell.missing = files.isEmpty
+        cell.picture = nil
         if let first = files.first {
             if let image = Thumbnails.shared.cached(first, size: GrabItem.thumbnail) {
-                picture.image = image
+                cell.picture = image
             } else {
                 let id = grab.id
                 Thumbnails.shared.load(first, size: GrabItem.thumbnail, scale: scale) { [weak self] image in
-                    if self?.grabID == id { self?.picture.image = image }
+                    guard let self, self.grabID == id else { return }
+                    self.cell.picture = image
+                    self.cell.fadeIn()
                 }
             }
         }
+        let badge = cell.badge
         let count = files.count > 1 ? "\(files.count)" : nil
         if grab.isVideo, let first = files.first {
             badge.show(symbol: "play.fill", text: GrabItem.durations[first.path] ?? count)
@@ -489,7 +541,7 @@ final class GrabItem: NSCollectionViewItem {
                         : String(format: "%d:%02d", seconds / 60, seconds % 60)
                     await MainActor.run {
                         GrabItem.durations[first.path] = text
-                        if self.grabID == id { self.badge.show(symbol: "play.fill", text: text) }
+                        if self.grabID == id { self.cell.badge.show(symbol: "play.fill", text: text) }
                     }
                 }
             }
@@ -501,41 +553,121 @@ final class GrabItem: NSCollectionViewItem {
     }
 }
 
-/// The item's view takes the clicks itself, so the grid handles selection, dragging and double-clicks.
-private final class ItemView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        frame.contains(point) ? self : nil
-    }
-}
+/// The picture of a grab, drawn in layers so hover and selection can fade. The view takes the
+/// clicks itself, so the grid handles selection, dragging and double-clicks.
+final class CellView: NSView {
+    let badge = BadgeView()
+    private let print = CALayer()
+    private let ring = CALayer()
+    private let gone = NSImageView()
+    var pictureBox = NSRect.zero
+    private var hover: NSTrackingArea?
+    private lazy var badgeRight = badge.trailingAnchor.constraint(equalTo: leadingAnchor)
+    private lazy var badgeBottom = badge.bottomAnchor.constraint(equalTo: topAnchor)
 
-/// The rounded tile behind a thumbnail. An accent ring shows the selection.
-final class TileView: NSView {
-    var selected = false { didSet { needsDisplay = true } }
-    var highlighted = false { didSet { needsDisplay = true } }
-    var missing = false { didSet { needsDisplay = true } }
+    var picture: NSImage? { didSet { arrange() } }
+    var selected = false { didSet { if selected != oldValue { restyle() } } }
+    var highlighted = false { didSet { if highlighted != oldValue { restyle() } } }
+    var hovered = false { didSet { if hovered != oldValue { restyle() } } }
+    var missing = false { didSet { arrange() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.cornerRadius = 14
         layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
+        for part in [ring, print] {
+            part.cornerCurve = .continuous
+            layer?.addSublayer(part)
+        }
+        print.cornerRadius = 5
+        print.masksToBounds = true
+        ring.cornerRadius = 9
+        gone.image = NSImage(systemSymbolName: "externaldrive.badge.xmark", accessibilityDescription: nil)
+        gone.symbolConfiguration = .init(pointSize: 28, weight: .light)
+        gone.contentTintColor = .tertiaryLabelColor
+        gone.unregisterDraggedTypes()
+        addSubview(gone)
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(badge)
+        NSLayoutConstraint.activate([badgeRight, badgeBottom])
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
 
-    override func updateLayer() {
-        guard let layer else { return }
-        let accent = NSColor.controlAccentColor
-        let fill = selected ? accent.withAlphaComponent(0.16)
-            : highlighted ? NSColor.labelColor.withAlphaComponent(0.09)
-            : NSColor.labelColor.withAlphaComponent(missing ? 0.03 : 0.055)
-        layer.backgroundColor = fill.cgColor
-        layer.borderColor = (selected ? accent : NSColor.separatorColor).cgColor
-        layer.borderWidth = selected ? 3 : 1 / max(window?.backingScaleFactor ?? 2, 1)
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+
+    /// Where the picture goes: whole, at the bottom of its box, right above its title.
+    private var place: NSRect {
+        guard let picture, picture.size.width > 0, picture.size.height > 0 else {
+            return missing ? pictureBox.insetBy(dx: 0, dy: 8).offsetBy(dx: 0, dy: 8) : .zero
+        }
+        let scale = min(pictureBox.width / picture.size.width, pictureBox.height / picture.size.height)
+        let size = NSSize(width: (picture.size.width * scale).rounded(), height: (picture.size.height * scale).rounded())
+        return NSRect(x: pictureBox.minX, y: pictureBox.maxY - size.height, width: size.width, height: size.height)
     }
+
+    private func arrange() {
+        let place = place
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        print.frame = place
+        print.contents = picture?.layerContents(forContentsScale: window?.backingScaleFactor ?? 2)
+        ring.frame = place.insetBy(dx: -4.5, dy: -4.5)
+        ring.isHidden = place.isEmpty
+        CATransaction.commit()
+        gone.isHidden = !missing
+        gone.frame = place
+        badgeRight.constant = place.maxX - 6
+        badgeBottom.constant = place.maxY - 6
+    }
+
+    private func restyle() {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(Motion.quick)
+        effectiveAppearance.performAsCurrentDrawingAppearance { style() }
+        CATransaction.commit()
+        setAccessibilitySelected(selected)
+    }
+
+    override func updateLayer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        style()
+        CATransaction.commit()
+    }
+
+    private func style() {
+        // The layer a view owns doesn't animate by itself.
+        let fill = hovered || selected || highlighted ? Look.plate.cgColor : NSColor.clear.cgColor
+        if let layer, layer.backgroundColor != fill {
+            if let old = layer.presentation()?.backgroundColor, !CATransaction.disableActions() {
+                Motion.from(old, "backgroundColor", on: layer, duration: Motion.quick)
+            }
+            layer.backgroundColor = fill
+        }
+        ring.borderWidth = Look.highContrast ? 3.5 : 2.5
+        ring.borderColor = selected ? Look.ink.cgColor : NSColor.clear.cgColor
+        print.backgroundColor = Look.plate.cgColor
+        print.borderWidth = 1 / max(window?.backingScaleFactor ?? 2, 1)
+        print.borderColor = Look.hairline.cgColor
+    }
+
+    func fadeIn() { Motion.from(0, "opacity", on: print, duration: 0.18) }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hover == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hover = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
 }
 
 /// A small dark pill on a thumbnail: a symbol and a number, like ▶ 0:42 for a video or 3 for a post with three files.
