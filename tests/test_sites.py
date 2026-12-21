@@ -128,6 +128,45 @@ class Extension(unittest.TestCase):
             for name in names:
                 self.assertIn(f'"name": "{name}"', sites)
 
+    def test_firefox_build(self):
+        import subprocess, sys, tempfile, zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out, xpi = Path(tmp) / "extension-firefox", Path(tmp) / "grabbit.xpi"
+            subprocess.run([sys.executable, "-I", str(ROOT / "scripts/build-extension.py"), "--firefox",
+                            "--xpi", str(xpi), str(out)], check=True, capture_output=True)
+            manifest = json.loads((out / "manifest.json").read_text())
+            chrome = json.loads((ROOT / "extension/manifest.json").read_text())
+            self.assertEqual(manifest["manifest_version"], 3)
+            self.assertEqual(manifest["version"], chrome["version"])
+            self.assertEqual(manifest["permissions"], chrome["permissions"])
+            self.assertEqual(manifest["host_permissions"], ["<all_urls>"])
+            self.assertNotIn("key", manifest)
+            self.assertNotIn("minimum_chrome_version", manifest)
+            self.assertEqual(manifest["background"],
+                             {"scripts": ["generated/core.js", "generated/sites.js", "background.js"]})
+            for script in manifest["background"]["scripts"]:
+                self.assertTrue((out / script).is_file(), script)
+            gecko = manifest["browser_specific_settings"]["gecko"]
+            self.assertEqual(gecko["id"], "grabbit@wiltrus.no")
+            self.assertEqual(gecko["strict_min_version"], "128.0")
+            self.assertEqual(gecko["data_collection_permissions"], {"required": ["none"]})
+            # The app allows exactly this id in Firefox's host manifest.
+            swift = (ROOT / "Sources/BrowserBridge.swift").read_text()
+            self.assertIn(f'firefoxExtensionID = "{gecko["id"]}"', swift)
+            with zipfile.ZipFile(xpi) as archive:
+                names = set(archive.namelist())
+                self.assertIn("manifest.json", names)
+                self.assertIn("generated/core.js", names)
+                self.assertEqual(json.loads(archive.read("manifest.json")), manifest)
+            # The Chrome build is unchanged by the Firefox one.
+            chrome_out = Path(tmp) / "extension"
+            subprocess.run([sys.executable, "-I", str(ROOT / "scripts/build-extension.py"), str(chrome_out)],
+                           check=True, capture_output=True)
+            built = json.loads((chrome_out / "manifest.json").read_text())
+            self.assertEqual(built["background"], {"service_worker": "background.js"})
+            self.assertIn("key", built)
+            self.assertNotIn("browser_specific_settings", built)
+
     def test_extension_id_matches_key(self):
         import base64, hashlib
         key = json.loads((ROOT / "extension/manifest.json").read_text())["key"]

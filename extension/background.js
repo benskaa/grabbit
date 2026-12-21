@@ -4,9 +4,18 @@
 //
 // generated/core.js and generated/sites.js are made by scripts/build-extension.py from
 // capture.js and sites/*.json, so the browser and Aside use exactly the same rules.
-importScripts("generated/core.js", "generated/sites.js")
+// Chromium runs this file as a service worker and loads them here. Firefox runs it as an event
+// page and loads them first, from the manifest.
+if (typeof importScripts === "function" && typeof grabbitPick === "undefined") {
+    importScripts("generated/core.js", "generated/sites.js")
+}
 
+// Firefox has both namespaces. Its browser.* returns promises everywhere.
+const ext = globalThis.browser ?? globalThis.chrome
 const HOST = "no.wiltrus.grabbit"
+const ALL_SITES = { origins: ["<all_urls>"] }
+// Firefox lets people install the extension without access to websites. The app shows setup then.
+const NO_ACCESS = "no-host-permission"
 let port = null
 let retryDelay = 1000
 let state = { connected: false, error: "Connecting to Grabbit …" }
@@ -14,24 +23,43 @@ let state = { connected: false, error: "Connecting to Grabbit …" }
 function connect() {
     if (port) return
     try {
-        port = chrome.runtime.connectNative(HOST)
+        port = ext.runtime.connectNative(HOST)
     } catch (e) {
         state = { connected: false, error: String(e.message || e) }
         return retryLater()
     }
-    port.onMessage.addListener(onHostMessage)
-    port.onDisconnect.addListener(() => {
-        const reason = chrome.runtime.lastError?.message || "Grabbit closed the connection."
+    const current = port
+    current.onMessage.addListener(onHostMessage)
+    current.onDisconnect.addListener(() => {
+        // Firefox puts the reason on the port, Chromium in runtime.lastError.
+        const reason = current.error?.message || ext.runtime.lastError?.message || "Grabbit closed the connection."
         state = { connected: false, error: reason }
-        port = null
+        if (port === current) port = null
         retryLater()
     })
-    port.postMessage({ type: "hello", version: chrome.runtime.getManifest().version })
+    current.postMessage({ type: "hello", version: ext.runtime.getManifest().version })
 }
 
 function retryLater() {
     setTimeout(connect, retryDelay)
     retryDelay = Math.min(retryDelay * 2, 60000)
+}
+
+async function hasAccess() {
+    try {
+        return await ext.permissions.contains(ALL_SITES)
+    } catch {
+        return true
+    }
+}
+
+// A "!" on the toolbar icon while the extension can't read pages.
+async function showAccess() {
+    const ok = await hasAccess()
+    try {
+        await ext.action.setBadgeText({ text: ok ? "" : "!" })
+        if (!ok) await ext.action.setBadgeBackgroundColor({ color: "#e5484d" })
+    } catch {}
 }
 
 async function onHostMessage(message) {
@@ -43,12 +71,12 @@ async function onHostMessage(message) {
     if (message.type !== "grab") return
     const reply = { type: "result", id: message.id, focused: false, link: "", page: "", error: "" }
     try {
-        const win = await chrome.windows.getLastFocused()
+        const win = await ext.windows.getLastFocused()
         reply.focused = Boolean(win.focused)
-        const [tab] = await chrome.tabs.query({ active: true, windowId: win.id })
+        const [tab] = await ext.tabs.query({ active: true, windowId: win.id })
         if (tab) {
             reply.page = tab.url || ""
-            const [frame] = await chrome.scripting.executeScript({
+            const [frame] = await ext.scripting.executeScript({
                 target: { tabId: tab.id },
                 func: grabbitPick,
                 args: [GRABBIT_SITES],
@@ -56,16 +84,20 @@ async function onHostMessage(message) {
             reply.link = typeof frame?.result === "string" ? frame.result : ""
         }
     } catch (e) {
-        // Pages like chrome:// and the extension store can't be read by any extension.
-        reply.error = String(e.message || e)
+        // Pages like chrome://, about: and the extension stores can't be read by any extension.
+        // Without access to websites, no page can.
+        reply.error = (await hasAccess()) ? String(e.message || e) : NO_ACCESS
     }
     port?.postMessage(reply)
 }
 
-chrome.runtime.onStartup.addListener(connect)
-chrome.runtime.onInstalled.addListener(connect)
-chrome.runtime.onMessage.addListener((message, _sender, send) => {
+ext.runtime.onStartup.addListener(connect)
+ext.runtime.onInstalled.addListener(() => { connect(); showAccess() })
+ext.permissions.onAdded?.addListener(showAccess)
+ext.permissions.onRemoved?.addListener(showAccess)
+ext.runtime.onMessage.addListener((message, _sender, send) => {
     if (message === "status") send(state)
     if (message === "reconnect") { retryDelay = 1000; connect(); send(state) }
 })
 connect()
+showAccess()

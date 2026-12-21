@@ -50,6 +50,8 @@ RES=$APP/Contents/Resources
 cp save.py capture.js LICENSE THIRD_PARTY_NOTICES.md "$RES/"
 cp -R sites "$RES/sites"
 /usr/bin/python3 -I scripts/build-extension.py "$RES/extension" >/dev/null
+/usr/bin/python3 -I scripts/build-extension.py --firefox --xpi "$RES/extension-firefox.xpi" \
+    "$RES/extension-firefox" >/dev/null
 if [[ -f assets/icon-1024.png ]]; then
     iconset=$BUILD/obj/AppIcon.iconset
     rm -rf "$iconset"; mkdir -p "$iconset"

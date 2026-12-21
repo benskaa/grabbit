@@ -10,6 +10,10 @@
 //   host → app                "no.wiltrus.grabbit.pong"   {browser}
 //
 // It quits when the browser closes the connection.
+//
+// Browsers pass arguments: Chromium the extension's origin (and on Windows a window handle),
+// Firefox the path of the host manifest and the extension's id. None are needed, so they are
+// ignored. Everything comes from the messages.
 import AppKit
 import Foundation
 
@@ -19,7 +23,9 @@ let output = FileHandle.standardOutput
 let writeLock = NSLock()
 
 /// The bundle id of the browser that started us. Walks up the process tree, since some browsers
-/// start helpers through a launcher process.
+/// start helpers through a launcher process. Chrome and Firefox start it from their main process
+/// (org.mozilla.firefox, org.mozilla.firefoxdeveloperedition, org.mozilla.nightly), so the
+/// parent is usually the answer.
 let browser: String = {
     var pid = getppid()
     for _ in 0..<6 {
