@@ -1,8 +1,51 @@
 import AppKit
 
-/// The Save To and Recent submenus of the menu-bar menu. Rebuilt each time the menu opens.
+/// The words in the menu-bar menu, and its Save To and Recent submenus, rebuilt each time one opens.
 enum Menus {
-    /// Recent folders, the current one checked, then Choose Folder … and Open in Finder.
+    /// The top line of the menu. A long message wraps, so it never makes the whole menu wide.
+    static func setStatus(_ item: NSMenuItem, _ message: String) {
+        let font = NSFont.menuFont(ofSize: 0)
+        let lines = wrapped(message, font: font, width: 300)
+        item.title = message
+        item.attributedTitle = lines.count < 2 ? nil
+            : NSAttributedString(string: lines.joined(separator: "\n"), attributes: [.font: font])
+    }
+
+    static func wrapped(_ message: String, font: NSFont, width: CGFloat) -> [String] {
+        var lines: [String] = []
+        for word in message.split(separator: " ") {
+            let longer = (lines.last.map { $0 + " " } ?? "") + word
+            if !lines.isEmpty, (longer as NSString).size(withAttributes: [.font: font]).width <= width {
+                lines[lines.count - 1] = longer
+            } else { lines.append(String(word)) }
+        }
+        return lines
+    }
+
+    /// Never seen, since Grabbit has no menu bar of its own, but it makes the usual keys work in
+    /// Grabbit's windows: ⌘W, ⌘F, ⌘Z, and copy and paste in the search field.
+    static func windowKeys(settings: Selector, target: AnyObject) -> NSMenu {
+        let bar = NSMenu()
+        func add(_ title: String, _ items: [(String, Selector, String)]) -> NSMenu {
+            let menu = NSMenu(title: title)
+            for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
+            bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+            return menu
+        }
+        add("Grabbit", [("Settings…", settings, ",")]).items.first?.target = target
+        _ = add("Edit", [
+            ("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"),
+            ("Cut", #selector(NSText.cut), "x"), ("Copy", #selector(NSText.copy), "c"),
+            ("Paste", #selector(NSText.paste), "v"), ("Select All", #selector(NSText.selectAll), "a"),
+            ("Find", #selector(HistoryWindow.find), "f"),
+        ])
+        _ = add("Window", [
+            ("Close", #selector(NSWindow.performClose), "w"), ("Minimize", #selector(NSWindow.performMiniaturize), "m"),
+        ])
+        return bar
+    }
+
+    /// Recent folders, the current one checked, then Choose Folder… and Open in Finder.
     /// Each folder item carries its URL as representedObject.
     static func fillSaveTo(_ menu: NSMenu, folders: [URL], current: URL, target: AnyObject,
                            pick: Selector, choose: Selector, open: Selector) {
@@ -36,7 +79,7 @@ enum Menus {
             item.image = icon
         }
         menu.addItem(.separator())
-        let choose = menu.addItem(withTitle: "Choose Folder \u{2026}", action: choose, keyEquivalent: "")
+        let choose = menu.addItem(withTitle: "Choose Folder\u{2026}", action: choose, keyEquivalent: "")
         choose.target = target
         let open = menu.addItem(withTitle: "Open in Finder", action: open, keyEquivalent: "")
         open.target = target
@@ -70,7 +113,7 @@ enum Menus {
             }
         }
         menu.addItem(.separator())
-        let all = menu.addItem(withTitle: "Show All History \u{2026}", action: showAll, keyEquivalent: "")
+        let all = menu.addItem(withTitle: "Show All in History", action: showAll, keyEquivalent: "")
         all.target = target
     }
 

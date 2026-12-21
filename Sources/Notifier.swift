@@ -9,7 +9,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func setup() {
         center.delegate = self
         let show = UNNotificationAction(identifier: "show", title: "Show in Finder", options: [.foreground])
-        let open = UNNotificationAction(identifier: "open", title: "Open post", options: [.foreground])
+        let open = UNNotificationAction(identifier: "open", title: "Open Post", options: [.foreground])
         let update = UNNotificationAction(identifier: "update", title: "Update", options: [.foreground])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "update", actions: [update], intentIdentifiers: []),

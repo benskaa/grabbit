@@ -17,21 +17,23 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     private(set) var window: NSWindow?
     private let shortcutButton = NSButton()
-    private let shortcutNote = NSTextField(labelWithString: "")
-    private let folderLabel = NSTextField(labelWithString: "")
+    private lazy var resetButton = NSButton(title: "Reset", target: self, action: #selector(resetShortcut))
+    private let shortcutNote = SettingsWindow.note()
+    private let folderLabel = SettingsWindow.note()
     private let qualityPopup = NSPopUpButton()
+    private let qualityNote = SettingsWindow.note()
     private let namingPopup = NSPopUpButton()
-    private let namingExample = NSTextField(wrappingLabelWithString: "")
+    private let namingExample = SettingsWindow.note()
     /// Values for namingPopup, in order. save.py knows these names.
     private let namings: [(title: String, value: String)] = [
-        ("Date, site and post", "date"),
-        ("Date, account, site and post", "date-account"),
-        ("Account, date, site and post", "account-date"),
+        ("Date and site", "date"),
+        ("Date, account and site", "date-account"),
+        ("Account, date and site", "account-date"),
     ]
-    private let notifyCheck = NSButton(checkboxWithTitle: "Show a notification when a download finishes or fails", target: nil, action: nil)
-    private let loginCheck = NSButton(checkboxWithTitle: "Start Grabbit when I log in", target: nil, action: nil)
+    private let notifySwitch = NSSwitch()
+    private let loginSwitch = NSSwitch()
     private let cookiesPopup = NSPopUpButton()
-    private let browsersLabel = NSTextField(labelWithString: "")
+    private let browsersLabel = SettingsWindow.note()
     /// Values for cookiesPopup, in order. yt-dlp and gallery-dl know these names.
     /// Only browsers on this Mac, so nobody picks one Grabbit can't read. A choice made earlier stays listed.
     private lazy var cookieChoices: [(title: String, value: String)] = {
@@ -47,9 +49,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                 || FileManager.default.fileExists(atPath: support.appendingPathComponent(folder).path)
         }.map { ($0.0, $0.1) }
     }()
-    private let toolsStack = NSStackView()
+    private let toolsNote = SettingsWindow.note()
     let appUpdateButton = NSButton(title: "Check for Updates", target: nil, action: nil)
-    private let updateButton = NSButton(title: "Update download tools", target: nil, action: nil)
+    private let updateButton = NSButton(title: "Update", target: nil, action: nil)
     private var recording = false
     private var monitor: Any?
 
@@ -63,9 +65,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // MARK: Layout
 
+    private static let width: CGFloat = 520
+
     func build() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 10),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = QuietWindow(contentRect: NSRect(x: 0, y: 0, width: SettingsWindow.width, height: 10),
+                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Grabbit Settings"
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -73,113 +77,127 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         shortcutButton.bezelStyle = .rounded
         shortcutButton.target = self
         shortcutButton.action = #selector(recordShortcut)
-        shortcutButton.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        let reset = NSButton(title: "Reset", target: self, action: #selector(resetShortcut))
-        shortcutNote.textColor = .secondaryLabelColor
-        shortcutNote.font = .systemFont(ofSize: 11)
-
+        shortcutButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 92).isActive = true
+        shortcutButton.toolTip = "Click, then press the keys you want"
+        let choose = NSButton(title: "Choose…", target: self, action: #selector(chooseFolder))
         folderLabel.lineBreakMode = .byTruncatingMiddle
-        folderLabel.widthAnchor.constraint(equalToConstant: 270).isActive = true
-        let choose = NSButton(title: "Choose …", target: self, action: #selector(chooseFolder))
 
         namingPopup.addItems(withTitles: namings.map(\.title))
         namingPopup.target = self
         namingPopup.action = #selector(namingChanged)
-        namingExample.textColor = .secondaryLabelColor
-        namingExample.font = .systemFont(ofSize: 11)
-
+        namingExample.lineBreakMode = .byTruncatingMiddle
         qualityPopup.addItems(withTitles: ["Compatible (up to 1080p)", "Best available"])
         qualityPopup.target = self
         qualityPopup.action = #selector(qualityChanged)
 
-        notifyCheck.target = self
-        notifyCheck.action = #selector(notifyChanged)
-        loginCheck.target = self
-        loginCheck.action = #selector(loginChanged)
-
         cookiesPopup.addItems(withTitles: cookieChoices.map(\.title))
         cookiesPopup.target = self
         cookiesPopup.action = #selector(cookiesChanged)
-        let cookies = NSTextField(wrappingLabelWithString:
-            "Leave this off for public posts. If a site asks you to sign in, choose the browser where you’re signed in. " +
-            "Grabbit will use its cookies for downloads. Your Mac may ask for Keychain access.")
-        cookies.textColor = .secondaryLabelColor
-        cookies.font = .systemFont(ofSize: 11)
-        browsersLabel.textColor = .secondaryLabelColor
-        let setupBrowser = NSButton(title: "Set up …", target: self, action: #selector(setupBrowser))
+        let setupBrowser = NSButton(title: "Set Up…", target: self, action: #selector(setupBrowser))
 
-        let quality = NSTextField(wrappingLabelWithString:
-            "For YouTube, choose Compatible for QuickTime and Premiere. Best available may need another player.")
-        quality.textColor = .secondaryLabelColor
-        quality.font = .systemFont(ofSize: 11)
+        notifySwitch.target = self
+        notifySwitch.action = #selector(notifyChanged)
+        loginSwitch.target = self
+        loginSwitch.action = #selector(loginChanged)
+        for control in [notifySwitch, loginSwitch] { control.controlSize = .small }
 
-        toolsStack.orientation = .vertical
-        toolsStack.alignment = .leading
-        toolsStack.spacing = 4
         updateButton.target = self
         updateButton.action = #selector(updateTools)
-        let recheck = NSButton(title: "Check again", target: self, action: #selector(checkTools))
+        updateButton.setAccessibilityLabel("Update download tools")
+        let version = SettingsWindow.note()
+        version.stringValue = "Version " + UpdateFiles.current
 
-        let grid = NSStackView(views: [
-            row("Shortcut", NSStackView(views: [shortcutButton, reset])),
-            indented(shortcutNote),
-            row("Save to", NSStackView(views: [folderLabel, choose])),
-            row("File names", namingPopup),
-            indented(namingExample),
-            row("Video quality", qualityPopup),
-            indented(quality),
-            row("Browser", NSStackView(views: [browsersLabel, setupBrowser])),
-            row("Use login", cookiesPopup),
-            indented(cookies),
-            row("", notifyCheck),
-            row("", loginCheck),
-            row("Version " + UpdateFiles.current, appUpdateButton),
-            separator(),
-            heading("Download tools"),
-            toolsStack,
-            NSStackView(views: [updateButton, recheck]),
+        let groups = NSStackView(.vertical, spacing: 12, alignment: .leading, [
+            group([
+                row("Shortcut", shortcutNote, [resetButton, shortcutButton]),
+                row("Save to", folderLabel, [choose]),
+            ]),
+            group([
+                row("File names", namingExample, [namingPopup]),
+                row("Video quality", qualityNote, [qualityPopup]),
+            ]),
+            group([
+                row("Browser", browsersLabel, [setupBrowser]),
+                row("Use login", SettingsWindow.note(
+                    "For posts that ask you to sign in. Uses that browser’s cookies. Your Mac may ask for Keychain access.", width: 330), [cookiesPopup]),
+            ]),
+            group([
+                row("Notify me when a grab finishes or fails", nil, [notifySwitch]),
+                row("Start Grabbit when I log in", nil, [loginSwitch]),
+            ]),
+            group([
+                row("Grabbit", version, [appUpdateButton]),
+                row("Download tools", toolsNote, [updateButton]),
+            ]),
         ])
-        grid.orientation = .vertical
-        grid.alignment = .leading
-        grid.spacing = 10
-        grid.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        groups.edgeInsets = NSEdgeInsets(top: 16, left: 20, bottom: 20, right: 20)
+        groups.widthAnchor.constraint(equalToConstant: SettingsWindow.width).isActive = true
+        notifySwitch.setAccessibilityLabel("Notify me when a grab finishes or fails")
+        loginSwitch.setAccessibilityLabel("Start Grabbit when I log in")
+        namingPopup.setAccessibilityLabel("File names")
+        qualityPopup.setAccessibilityLabel("Video quality")
+        cookiesPopup.setAccessibilityLabel("Use login")
 
-        window.contentView = grid
+        window.contentView = groups
         window.center()
         self.window = window
     }
 
-    private func row(_ title: String, _ control: NSView) -> NSStackView {
-        let label = NSTextField(labelWithString: title)
-        label.alignment = .right
-        label.widthAnchor.constraint(equalToConstant: 104).isActive = true
-        let stack = NSStackView(views: [label, control])
-        stack.spacing = 12
-        stack.alignment = .centerY
-        return stack
+    private static func note(_ text: String = "", width: CGFloat = 250) -> NSTextField {
+        let note = NSTextField.wrapping(text, .systemFont(ofSize: 11), .secondaryLabelColor, width: width)
+        note.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        return note
     }
 
-    private func indented(_ view: NSView) -> NSStackView {
-        let spacer = NSView()
-        spacer.widthAnchor.constraint(equalToConstant: 104).isActive = true
-        let stack = NSStackView(views: [spacer, view])
-        stack.spacing = 12
-        stack.alignment = .top
-        view.widthAnchor.constraint(lessThanOrEqualToConstant: 390).isActive = true
-        return stack
+    /// A setting: its name, one quiet line about it, and the control to the right.
+    private func row(_ title: String, _ note: NSTextField?, _ controls: [NSView]) -> NSView {
+        let name = NSTextField.label(title, .systemFont(ofSize: 13))
+        let text = NSStackView(.vertical, spacing: 2, alignment: .leading, [name] + [note].compactMap { $0 })
+        text.setHuggingPriority(.init(1), for: .horizontal)
+        let control = NSStackView(.horizontal, spacing: 8, alignment: .centerY, controls)
+        control.setHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in controls { view.setContentCompressionResistancePriority(.required, for: .horizontal) }
+        let line = NSStackView(.horizontal, spacing: 14, alignment: .centerY, [text, control])
+        line.edgeInsets = NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 12)
+        text.heightAnchor.constraint(lessThanOrEqualTo: line.heightAnchor, constant: -15).isActive = true
+        line.heightAnchor.constraint(greaterThanOrEqualToConstant: note == nil ? 36 : 46).isActive = true
+        return line
     }
 
-    private func separator() -> NSView {
-        let box = NSBox()
-        box.boxType = .separator
-        box.widthAnchor.constraint(equalToConstant: 480).isActive = true
-        return box
+    /// Settings that belong together, on one panel.
+    private func group(_ rows: [NSView]) -> NSView {
+        let plate = PlateView(cornerRadius: 12)
+        let stack = NSStackView(.vertical, spacing: 0, alignment: .leading, [])
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let line = NSBox()
+                line.boxType = .separator
+                stack.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
+                line.centerXAnchor.constraint(equalTo: stack.centerXAnchor).isActive = true
+            }
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        plate.addSubview(stack)
+        NSLayoutConstraint.activate([
+            plate.widthAnchor.constraint(equalToConstant: SettingsWindow.width - 40),
+            stack.leadingAnchor.constraint(equalTo: plate.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: plate.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: plate.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: plate.bottomAnchor),
+        ])
+        return plate
     }
 
-    private func heading(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = .boldSystemFont(ofSize: 13)
-        return label
+    /// A note can take another line, so the window follows.
+    private func fit() {
+        guard let window, let content = window.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        let size = content.fittingSize
+        if abs(size.height - content.frame.height) > 0.5 { window.setContentSize(size) }
     }
 
     // MARK: State
@@ -189,22 +207,25 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let config = Config.shared
         stopRecording()
         shortcutButton.title = config.shortcut.display
-        shortcutNote.stringValue = "Click the shortcut, then press the keys you want."
-        folderLabel.stringValue = config.saveFolder.path.replacingOccurrences(
-            of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
+        shortcutNote.stringValue = "Click the keys to change them."
+        resetButton.isHidden = config.shortcut == .standard
+        folderLabel.stringValue = (config.saveFolder.path as NSString).abbreviatingWithTildeInPath
         qualityPopup.selectItem(at: config.quality == "best" ? 1 : 0)
         namingPopup.selectItem(at: namings.firstIndex { $0.value == config.naming } ?? 0)
         showNamingExample()
-        notifyCheck.state = config.notifications ? .on : .off
+        showQualityNote()
+        notifySwitch.state = config.notifications ? .on : .off
         cookiesPopup.selectItem(at: cookieChoices.firstIndex { $0.value == config.cookiesFrom } ?? 0)
-        browsersLabel.stringValue = "Checking …"
+        browsersLabel.stringValue = "Checking…"
         if askBrowsers {
             BrowserBridge.connectedBrowsers { [weak self] names in
                 self?.browsersLabel.stringValue = names.isEmpty
-                    ? "No extension connected" : "Connected in " + names.joined(separator: ", ")
+                    ? "Not connected. Safari needs no extension." : "Connected in " + names.listed
+                self?.fit()
             }
         }
-        loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        loginSwitch.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        fit()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -221,8 +242,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     @objc private func recordShortcut() {
         if recording { stopRecording(); return }
         recording = true
-        shortcutButton.title = "Press keys …"
-        shortcutNote.stringValue = "Hold at least one of ⌃ ⌥ ⌘, then press a key. Esc cancels."
+        shortcutButton.title = "Press Keys…"
+        shortcutNote.stringValue = "Hold ⌃, ⌥ or ⌘ and press a key. Escape cancels."
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.recording else { return event }
             if event.keyCode == UInt16(kVK_Escape) { self.stopRecording(); self.refresh(); return nil }
@@ -242,6 +263,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             refresh()
             shortcutNote.stringValue = error
             shortcutNote.textColor = .systemRed
+            fit()
             return
         }
         shortcutNote.textColor = .secondaryLabelColor
@@ -262,14 +284,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.prompt = "Save here"
-        panel.message = "Where should Grabbit save what you download?"
-        panel.directoryURL = Config.shared.saveFolder
         guard let window else { return }
+        let panel = NSOpenPanel.forSaveFolder()
         panel.beginSheetModal(for: window) { [weak self] result in
             guard result == .OK, let url = panel.url else { return }
             Config.shared.folder = url
@@ -285,19 +301,24 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         showNamingExample()
     }
 
-    /// "2026-12-21_@natgeo_Instagram_C0ffee_01.jpg, or without @natgeo when the site doesn't say"
+    /// "2026-12-21_@natgeo_Instagram_C0ffee_01.jpg"
     private func showNamingExample() {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         let date = formatter.string(from: Date())
         switch Config.shared.naming {
-        case "date-account":
-            namingExample.stringValue = "\(date)_@natgeo_Instagram_C0ffee_01.jpg. Without the account when the site doesn't name it."
-        case "account-date":
-            namingExample.stringValue = "@natgeo_\(date)_Instagram_C0ffee_01.jpg. Without the account when the site doesn't name it."
-        default:
-            namingExample.stringValue = "\(date)_Instagram_C0ffee_01.jpg"
+        case "date-account": namingExample.stringValue = "\(date)_@natgeo_Instagram_C0ffee_01.jpg"
+        case "account-date": namingExample.stringValue = "@natgeo_\(date)_Instagram_C0ffee_01.jpg"
+        default: namingExample.stringValue = "\(date)_Instagram_C0ffee_01.jpg"
         }
+        namingExample.toolTip = Config.shared.naming == "date" ? nil : "Without the account when the site doesn’t name it."
+        fit()
+    }
+
+    private func showQualityNote() {
+        qualityNote.stringValue = Config.shared.quality == "best"
+            ? "Up to 4K, but may need another player." : "Opens in QuickTime and Premiere."
+        fit()
     }
 
     /// Shows changes made elsewhere, like a folder picked in the menu bar.
@@ -308,6 +329,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     @objc private func qualityChanged() {
         Config.shared.quality = qualityPopup.indexOfSelectedItem == 1 ? "best" : "compatible"
         Config.shared.save()
+        showQualityNote()
     }
 
     @objc private func cookiesChanged() {
@@ -318,52 +340,46 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     @objc private func setupBrowser() { BrowserBridge.showSetup() }
 
     @objc private func notifyChanged() {
-        Config.shared.notifications = notifyCheck.state == .on
+        Config.shared.notifications = notifySwitch.state == .on
         Config.shared.save()
     }
 
     @objc private func loginChanged() {
         do {
-            if loginCheck.state == .on { try SMAppService.mainApp.register() }
+            if loginSwitch.state == .on { try SMAppService.mainApp.register() }
             else { try SMAppService.mainApp.unregister() }
         } catch {
-            loginCheck.state = SMAppService.mainApp.status == .enabled ? .on : .off
+            loginSwitch.state = SMAppService.mainApp.status == .enabled ? .on : .off
             Self.showLoginHelp()
         }
     }
 
     static func showLoginHelp() {
         let alert = NSAlert()
-        alert.messageText = "Couldn’t change Start at login"
+        alert.messageText = "Couldn’t change “Start Grabbit when I log in”"
         alert.informativeText = "Open Grabbit from Applications, then check System Settings → General → Login Items."
         alert.runModal()
     }
 
     @objc private func updateTools() {
         updateButton.isEnabled = false
-        updateButton.title = "Updating …"
+        updateButton.title = "Updating…"
         onUpdateTools { [weak self] in
             self?.updateButton.isEnabled = true
-            self?.updateButton.title = "Update download tools"
+            self?.updateButton.title = "Update"
             self?.checkTools()
         }
     }
 
     @objc func checkTools() {
-        toolsStack.views.forEach { $0.removeFromSuperview() }
-        toolsStack.addArrangedSubview(NSTextField(labelWithString: "Checking …"))
+        toolsNote.stringValue = "Checking…"
+        toolsNote.textColor = .secondaryLabelColor
         runDoctor { [weak self] checks in
             guard let self else { return }
-            self.toolsStack.views.forEach { $0.removeFromSuperview() }
             let ready = !checks.isEmpty && checks.allSatisfy { $0["ok"] as? Bool == true }
-            let status = NSTextField(wrappingLabelWithString: ready ? "Ready to save pictures and videos." : Runtime.reinstall)
-            status.textColor = ready ? .secondaryLabelColor : .systemRed
-            status.preferredMaxLayoutWidth = 470
-            self.toolsStack.addArrangedSubview(status)
-            self.window?.layoutIfNeeded()
-            if let window = self.window, let content = window.contentView {
-                window.setContentSize(content.fittingSize)
-            }
+            self.toolsNote.stringValue = ready ? "Ready to save pictures and videos." : Runtime.reinstall
+            self.toolsNote.textColor = ready ? .secondaryLabelColor : .systemRed
+            self.fit()
         }
     }
 

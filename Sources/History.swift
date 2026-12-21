@@ -117,6 +117,15 @@ final class History {
         if grabs.count != before { changed() }
     }
 
+    /// Puts removed grabs back where they were.
+    func restore(_ removed: [Grab]) {
+        let known = Set(grabs.map(\.id))
+        let back = removed.filter { !known.contains($0.id) }
+        guard !back.isEmpty else { return }
+        grabs = Array((grabs + back).sorted { $0.date > $1.date }.prefix(History.limit))
+        changed()
+    }
+
     /// Drops grabs whose files are all gone, moved or deleted in Finder. Grabs on a drive that
     /// isn't connected stay until it is.
     func prune(completion: @escaping () -> Void = {}) {
