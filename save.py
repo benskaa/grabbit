@@ -329,6 +329,8 @@ FAILURES = [
     ("drm", r"DRM", "This video is DRM protected, so it can't be downloaded."),
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
      "ffmpeg is missing. Install it with: brew install ffmpeg"),
+    ("cookies", r"cookies database|failed to decrypt|keyring|could not copy .*cookie",
+     "Grabbit couldn't read the login from the browser chosen under Use login. Pick another one in Settings, or turn it off."),
     ("login", r"\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
      "This post needs a login. Choose your browser under Use login in Grabbit's settings."),
     ("private", r"private|members only|only available to|not available in your",
@@ -465,11 +467,37 @@ def lossless_copy(path, target):
 COOKIE_BROWSERS = {"chrome", "safari", "firefox", "brave", "edge", "vivaldi", "chromium", "opera"}
 
 
+# Where each browser keeps its cookies, under the home folder.
+COOKIE_STORES = {
+    "chrome": ["Library/Application Support/Google/Chrome/*/Cookies",
+               "Library/Application Support/Google/Chrome/*/Network/Cookies"],
+    "chromium": ["Library/Application Support/Chromium/*/Cookies",
+                 "Library/Application Support/Chromium/*/Network/Cookies"],
+    "brave": ["Library/Application Support/BraveSoftware/Brave-Browser/*/Cookies",
+              "Library/Application Support/BraveSoftware/Brave-Browser/*/Network/Cookies"],
+    "edge": ["Library/Application Support/Microsoft Edge/*/Cookies",
+             "Library/Application Support/Microsoft Edge/*/Network/Cookies"],
+    "vivaldi": ["Library/Application Support/Vivaldi/*/Cookies",
+                "Library/Application Support/Vivaldi/*/Network/Cookies"],
+    "opera": ["Library/Application Support/com.operasoftware.Opera/Cookies",
+              "Library/Application Support/com.operasoftware.Opera/Network/Cookies"],
+    "firefox": ["Library/Application Support/Firefox/Profiles/*/cookies.sqlite"],
+    "safari": ["Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
+               "Library/Cookies/Cookies.binarycookies"],
+}
+
+
+def has_cookies(browser):
+    home = Path.home()
+    return any(next(home.glob(pattern), None) for pattern in COOKIE_STORES.get(browser, []))
+
+
 def cookie_args(config):
     """Borrow the login from a browser's cookies, only when the user chose one in Settings.
-    Reading them can make macOS ask for Keychain access, so this is never on by default."""
+    Reading them can make macOS ask for Keychain access, so this is never on by default.
+    A browser that isn't on this Mac is skipped: asking for it would fail every download."""
     browser = str(config.get("cookiesFrom") or "").lower()
-    return ["--cookies-from-browser", browser] if browser in COOKIE_BROWSERS else []
+    return ["--cookies-from-browser", browser] if browser in COOKIE_BROWSERS and has_cookies(browser) else []
 
 
 def file_command(link, referer, target):

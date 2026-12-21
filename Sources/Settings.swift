@@ -25,10 +25,20 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let cookiesPopup = NSPopUpButton()
     private let browsersLabel = NSTextField(labelWithString: "")
     /// Values for cookiesPopup, in order. yt-dlp and gallery-dl know these names.
-    private let cookieChoices: [(title: String, value: String)] = [
-        ("Off", ""), ("Chrome", "chrome"), ("Safari", "safari"), ("Firefox", "firefox"),
-        ("Brave", "brave"), ("Edge", "edge"), ("Vivaldi", "vivaldi"), ("Chromium", "chromium"),
-    ]
+    /// Only browsers on this Mac, so nobody picks one Grabbit can't read. A choice made earlier stays listed.
+    private lazy var cookieChoices: [(title: String, value: String)] = {
+        let all: [(String, String, String)] = [
+            ("Chrome", "chrome", "Google/Chrome/Default"), ("Safari", "safari", ""),
+            ("Firefox", "firefox", "Firefox/Profiles"), ("Brave", "brave", "BraveSoftware/Brave-Browser/Default"),
+            ("Edge", "edge", "Microsoft Edge/Default"), ("Vivaldi", "vivaldi", "Vivaldi/Default"),
+            ("Chromium", "chromium", "Chromium/Default"),
+        ]
+        let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return [("Off", "")] + all.filter { _, value, folder in
+            folder.isEmpty || value == Config.shared.cookiesFrom
+                || FileManager.default.fileExists(atPath: support.appendingPathComponent(folder).path)
+        }.map { ($0.0, $0.1) }
+    }()
     private let toolsStack = NSStackView()
     private let updateButton = NSButton(title: "Update download tools", target: nil, action: nil)
     private var recording = false

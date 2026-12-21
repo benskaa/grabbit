@@ -103,11 +103,31 @@ class Cookies(unittest.TestCase):
                 self.assertNotIn("--cookies-from-browser", cmd)
 
     def test_on_when_chosen(self):
-        for cmd in self.commands({"cookiesFrom": "Chrome"}):
+        old = save.has_cookies
+        save.has_cookies = lambda browser: True
+        try:
+            commands = self.commands({"cookiesFrom": "Chrome"})
+        finally:
+            save.has_cookies = old
+        for cmd in commands:
             i = cmd.index("--cookies-from-browser")
             self.assertEqual(cmd[i + 1], "chrome")
             # The link is still the last argument.
             self.assertTrue(cmd[-1].startswith("https://"))
+
+    def test_skipped_when_browser_is_missing(self):
+        # Choosing a browser that isn't installed used to fail every download with "needs a login".
+        old = save.has_cookies
+        save.has_cookies = lambda browser: False
+        try:
+            for cmd in self.commands({"cookiesFrom": "chromium"}):
+                self.assertNotIn("--cookies-from-browser", cmd)
+        finally:
+            save.has_cookies = old
+
+    def test_unreadable_cookies_are_not_a_login_problem(self):
+        text = 'ERROR: could not find chromium cookies database in "/Users/x/Library/Application Support/Chromium"'
+        self.assertEqual(save.explain([text], [])[0], "cookies")
 
 
 class Extension(unittest.TestCase):
