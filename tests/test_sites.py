@@ -144,6 +144,8 @@ class Extension(unittest.TestCase):
                            check=True, capture_output=True)
             manifest = json.loads((out / "manifest.json").read_text())
             self.assertEqual(manifest["manifest_version"], 3)
+            # Bumped by hand in both places for a release.
+            self.assertEqual(manifest["version"], (ROOT / "VERSION").read_text().strip())
             self.assertIn("nativeMessaging", manifest["permissions"])
             core = (out / "generated/core.js").read_text()
             self.assertIn("function grabbitPick(SITES)", core)
@@ -746,7 +748,8 @@ class PageReaders(unittest.TestCase):
         self.assertEqual(len(commands), 1)
         cmd, sub = commands[0]
         self.assertEqual(sub, "p")
-        self.assertEqual(cmd[1:3], ["-I", "-c"])
+        # -B: a compiled save.py inside the app would break its signature.
+        self.assertEqual(cmd[1:3], ["-IB", "-c"])
         self.assertEqual(cmd[5:7], ["threads", "https://www.threads.com/@nasa/post/DgqUeutEh_9"])
         self.assertTrue(cmd[7].endswith("/p"))
         self.assertEqual(cmd[8:], [])  # Threads reads the page without the login.

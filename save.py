@@ -328,15 +328,34 @@ def tool(name):
     return None if BUNDLED else shutil.which(name)
 
 
+def has_solver(folder):
+    """YouTube needs the scripts in yt_dlp_ejs next to yt-dlp."""
+    return all((folder / "yt_dlp_ejs/yt/solver" / name).is_file() for name in ("core.min.js", "lib.min.js"))
+
+
+def package_version(folder, package):
+    """(2026, 12, 12) for yt-dlp 2026.12.12, or () when it can't be read."""
+    try:
+        m = re.search(r"""__version__ = ["'](\d+(?:\.\d+)*)""", (folder / package / "version.py").read_text())
+    except (OSError, ValueError):
+        return ()
+    return tuple(map(int, m[1].split("."))) if m else ()
+
+
 def vendor_with(package):
-    """The folder to import a Python package from: the updated copies in Application Support,
-    else the ones inside the app. None if neither has it."""
-    return next((folder for folder in (SUPPORT / "vendor", HERE / "vendor") if (folder / package).is_dir()), None)
+    """The folder to import a Python package from: the updated copies in Application Support, or the
+    ones inside the app when those are as new (Grabbit itself was updated) or the updated copy isn't
+    whole. None if neither has it."""
+    updated, own = SUPPORT / "vendor", HERE / "vendor"
+    if not (own / package).is_dir():
+        return updated if (updated / package).is_dir() else None
+    whole = (updated / package).is_dir() and (package != "yt_dlp" or has_solver(updated))
+    return updated if whole and package_version(updated, package) > package_version(own, package) else own
 
 
 def package_command(package, program):
-    """Runs a Python package from the updated copies in Application Support, then the copy inside
-    the app, then whatever is installed on the Mac (Homebrew and friends)."""
+    """Runs a Python package from vendor_with(), or whatever is installed on the Mac (Homebrew and
+    friends)."""
     folder = vendor_with(package)
     if folder:
         return [sys.executable, "-IB", "-c",
@@ -362,8 +381,7 @@ def ytdlp_command():
 
 
 def youtube_ready():
-    solver = (vendor_with("yt_dlp") or HERE / "vendor") / "yt_dlp_ejs/yt/solver"
-    return tool("qjs") and all((solver / name).is_file() for name in ("core.min.js", "lib.min.js"))
+    return tool("qjs") and has_solver(vendor_with("yt_dlp") or HERE / "vendor")
 
 
 # ---------------------------------------------------------------- results
@@ -580,7 +598,8 @@ def publish(path, dest, url=None):
 
 @contextmanager
 def defer_stop(committing=False):
-    """Finish a short critical section before acting on Cancel."""
+    """Finish a short critical section before acting on Cancel. After committing, Cancel is too late:
+    the files are saved, and the app must hear about them."""
     if signal.getsignal(signal.SIGTERM) != stop:
         yield
         return
@@ -594,7 +613,7 @@ def defer_stop(committing=False):
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN if committing else stop)
     if pending and not committing:
         raise Stopped()
 
@@ -955,8 +974,9 @@ PAGE_RUNNER = ("import importlib.util, sys; "
 
 
 def page_command(reader, url, folder, cookies):
-    """Runs page_main in its own process, so it can be stopped and watched like the downloaders."""
-    return [sys.executable, "-I", "-c", PAGE_RUNNER, str(Path(__file__).resolve()), reader, url, folder] + cookies
+    """Runs page_main in its own process, so it can be stopped and watched like the downloaders.
+    -B: a compiled save.py inside the app would break its signature."""
+    return [sys.executable, "-IB", "-c", PAGE_RUNNER, str(Path(__file__).resolve()), reader, url, folder] + cookies
 
 
 def cookie_jar(cookies, url):

@@ -1,5 +1,6 @@
 """The DMG must not rely on the build machine's download tools."""
 import importlib.util
+import shutil
 import tempfile
 import time
 import unittest
@@ -32,9 +33,17 @@ class Bundle(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.post = save.parse("https://www.youtube.com/watch?v=jNQXAC9IVRw")
 
+    def make_vendor(self, folder, version, solver=True):
+        for package in ("yt_dlp", "gallery_dl"):
+            (folder / "vendor" / package).mkdir(parents=True, exist_ok=True)
+            (folder / "vendor" / package / "version.py").write_text(f"__version__ = '{version}'\n")
+        if solver and folder != self.app:
+            shutil.copytree(self.app / "vendor/yt_dlp_ejs", folder / "vendor/yt_dlp_ejs", dirs_exist_ok=True)
+
     def test_local_runtime_with_bundled_and_updated_downloader(self):
-        for folder in (self.app, self.support):
-            (folder / "vendor/yt_dlp").mkdir(parents=True, exist_ok=True)
+        self.make_vendor(self.app, "2026.12.12")
+        for folder, version in ((self.app, "2026.12.12"), (self.support, "2027.1.2")):
+            self.make_vendor(folder, version)
             commands, missing = save.build_commands(self.post, str(self.root), {})
             self.assertFalse(missing)
             cmd = commands[0][0]
@@ -42,6 +51,16 @@ class Bundle(unittest.TestCase):
             i = cmd.index("--no-js-runtimes")
             self.assertEqual(cmd[i+1:i+3], ["--js-runtimes", "quickjs:" + str(self.app / "bin/qjs")])
             self.assertNotIn("--cookies-from-browser", cmd)
+
+    def test_app_update_wins_over_older_or_broken_tools(self):
+        # Left in Application Support by an earlier Grabbit.
+        self.make_vendor(self.app, "2026.12.12")
+        for version, solver in (("2026.9.30", True), ("2026.12.12", True), ("2027.1.2", False)):
+            with self.subTest(version=version, solver=solver):
+                shutil.rmtree(self.support, ignore_errors=True)
+                self.make_vendor(self.support, version, solver)
+                self.assertEqual(save.vendor_with("yt_dlp"), self.app / "vendor")
+                self.assertTrue(save.youtube_ready())
 
     def test_missing_package_never_falls_back_to_system_tool(self):
         (self.app / "vendor/yt_dlp").rmdir()
