@@ -15,14 +15,13 @@ If you point at a post in a feed or list, that post is saved. Otherwise the page
 ```
 git clone https://github.com/wiltrus/grabbit.git
 cd grabbit
-./install.sh                    # saves to ~/Documents/Grabbit
-./install.sh ~/Documents/Ref    # or to another folder
+./install.sh
 ```
-Run `install.sh` again to update or change folder. macOS asks for folder access the first time. Say yes.
+On first launch Grabbit asks where to save. Change it later from the menu ("Change save folder …"). You can also pass a folder to the installer, e.g. `./install.sh ~/Documents/Ref`. Run `install.sh` again to update. Your folder is kept. macOS may ask for folder access. Say yes.
 
 ## Use
 - **⌃⌥S** in Aside: downloads what you are pointing at.
-- Menu-bar icon: "Save copied link", "Save copied image" and "Open save folder".
+- Menu-bar icon: "Save copied link", "Save copied image", "Open save folder" and "Change save folder …".
 - The icon shows ↓ while downloading, ✓ when saved and ! on failure.
 
 ## Limits

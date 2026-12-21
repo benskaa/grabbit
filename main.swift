@@ -6,17 +6,39 @@ app.setActivationPolicy(.accessory)
 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 let menu = NSMenu()
 item.menu = menu
-// The folder is chosen at install time and stored in ~/Library/Application Support/Grabbit/config.json.
-let folder: URL = {
-    let home = FileManager.default.homeDirectoryForCurrentUser
-    let file = home.appendingPathComponent("Library/Application Support/Grabbit/config.json")
-    if let data = try? Data(contentsOf: file),
-       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-       let path = json["folder"] as? String, !path.isEmpty {
-        return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-    }
-    return home.appendingPathComponent("Documents/Grabbit")
-}()
+// The save folder is stored in ~/Library/Application Support/Grabbit/config.json.
+let configFile = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/Grabbit/config.json")
+func savedFolder() -> URL? {
+    guard let data = try? Data(contentsOf: configFile),
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let path = json["folder"] as? String, !path.isEmpty else { return nil }
+    return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+}
+let defaultFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Grabbit")
+var folder: URL = savedFolder() ?? defaultFolder
+// Asks where to save. Returns false if the user cancels.
+@discardableResult
+func chooseFolder(first: Bool) -> Bool {
+    NSApp.activate(ignoringOtherApps: true)
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Save here"
+    panel.title = first ? "Welcome to Grabbit" : "Change save folder"
+    panel.message = "Where should Grabbit save what you download?"
+    panel.directoryURL = first ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first : folder
+    guard panel.runModal() == .OK, let url = panel.url else { return false }
+    do {
+        try FileManager.default.createDirectory(at: configFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: ["folder": url.path])
+        try data.write(to: configFile)
+        folder = url
+        return true
+    } catch { return false }
+}
 let worker = DispatchQueue(label: "grabbit")
 var pending = 0
 let status = menu.addItem(withTitle: "Point at a post in Aside    ⌃⌥S", action: nil, keyEquivalent: "")
@@ -41,6 +63,9 @@ func linkData(_ clip: NSPasteboard) -> Data? {
 
 class Actions: NSObject {
     @objc func openFolder() { NSWorkspace.shared.open(folder) }
+    @objc func changeFolder() {
+        if chooseFolder(first: false) { show("Saving to \(folder.lastPathComponent)", "✓") }
+    }
     @objc func quit() { app.terminate(nil) }
     var capturing = false
     func capture() {
@@ -146,6 +171,7 @@ menu.addItem(.separator())
 add("Save copied link", #selector(Actions.save))
 add("Save copied image", #selector(Actions.saveImage))
 add("Open save folder", #selector(Actions.openFolder))
+add("Change save folder …", #selector(Actions.changeFolder))
 menu.addItem(.separator())
 add("Quit Grabbit", #selector(Actions.quit))
 var key: EventHotKeyRef?
@@ -156,7 +182,13 @@ let handler = InstallEventHandler(GetApplicationEventTarget(), { _,_,_ in
 }, 1, &event, nil, nil)
 let registered = RegisterEventHotKey(UInt32(kVK_ANSI_S), UInt32(controlKey | optionKey),
     EventHotKeyID(signature: 0x5354494C, id: 1), GetApplicationEventTarget(), 0, &key)
-if handler != noErr || registered != noErr { show("Hurtigtasten er opptatt. Bruk menyen.", "!") }
+if handler != noErr || registered != noErr { show("Hotkey ⌃⌥S is taken. Use the menu.", "!") }
 print("handler=\(handler) hotkey=\(registered)")
 fflush(stdout)
+// First launch: ask where to save. Cancelling falls back to ~/Documents/Grabbit.
+if savedFolder() == nil {
+    DispatchQueue.main.async {
+        if !chooseFolder(first: true) { show("Saving to \(folder.lastPathComponent)", "✓") }
+    }
+}
 app.run()

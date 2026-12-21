@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Usage: ./install.sh [folder]   Default folder: ~/Documents/Grabbit
+# Usage: ./install.sh [folder]   Without a folder, Grabbit asks on first launch.
 set -eu
 cd "${0:A:h}"
 folder="${1:-}"
@@ -11,7 +11,6 @@ if [ -z "$folder" ]; then
         [ -n "$folder" ] && break
     done
 fi
-folder="${folder:-$HOME/Documents/Grabbit}"
 folder="${folder/#\~/$HOME}"
 
 # Check requirements before installing anything.
@@ -30,8 +29,11 @@ app="$HOME/Applications/Grabbit.app"
 label=no.wiltrus.grabbit
 plist="$HOME/Library/LaunchAgents/$label.plist"
 config="$HOME/Library/Application Support/Grabbit"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$HOME/Library/LaunchAgents" "$config" "$folder"
-/usr/bin/python3 -I -c 'import json,sys; json.dump({"folder": sys.argv[1]}, open(sys.argv[2], "w"), ensure_ascii=False)' "$folder" "$config/config.json"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$HOME/Library/LaunchAgents" "$config"
+if [ -n "$folder" ]; then
+    mkdir -p "$folder"
+    /usr/bin/python3 -I -c 'import json,sys; json.dump({"folder": sys.argv[1]}, open(sys.argv[2], "w"), ensure_ascii=False)' "$folder" "$config/config.json"
+fi
 swiftc main.swift -o "$app/Contents/MacOS/Grabbit"
 cp save.py capture.js "$app/Contents/Resources/"
 /usr/bin/python3 - "$app" "$label" "$plist" <<'PY'
@@ -65,4 +67,5 @@ if [ -f "$HOME/Library/LaunchAgents/no.local.stilfangst.plist" ]; then
     rm -f "$HOME/Library/LaunchAgents/no.local.stilfangst.plist"
     rm -rf "$HOME/Applications/Stilfangst.app"
 fi
-echo "Done. Saving to $folder. Press ⌃⌥S in Aside."
+if [ -n "$folder" ]; then echo "Done. Saving to $folder. Press ⌃⌥S in Aside."
+else echo "Done. Grabbit will ask where to save when it starts. Then press ⌃⌥S in Aside."; fi
