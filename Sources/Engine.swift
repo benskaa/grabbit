@@ -2,9 +2,12 @@ import Foundation
 
 /// One run of save.py that the user can stop with Cancel, whether it runs or still waits its turn.
 final class EngineJob {
+    let folder: URL?
     private let lock = NSLock()
     private var process: Process?
     private var stopped = false
+
+    init(folder: URL? = nil) { self.folder = folder }
 
     var isCancelled: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -14,6 +17,8 @@ final class EngineJob {
     /// Stops the run with SIGTERM. save.py then stops its downloader and cleans up after itself.
     func cancel() {
         lock.lock()
+        // The engine can have saved its files before the main queue handles its answer.
+        guard !stopped, process?.isRunning != false else { lock.unlock(); return }
         stopped = true
         let running = process
         lock.unlock()
@@ -57,7 +62,7 @@ func runScript(python: String, script: String, _ mode: String, input: Data, time
         if job?.isCancelled == true { DispatchQueue.main.async { done(nil) }; return }
         let process = Process(), stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-I", script, mode]
+        process.arguments = ["-I", script, mode] + (job?.folder.map { [$0.path] } ?? [])
         process.standardInput = stdin
         process.standardOutput = stdout
         if let progress {
@@ -82,8 +87,8 @@ func runScript(python: String, script: String, _ mode: String, input: Data, time
         do {
             try process.run()
             if let job, !job.started(process) { process.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                if process.isRunning { process.terminate() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak process] in
+                if let process, process.isRunning { process.terminate() }
             }
             try? stdin.fileHandleForWriting.write(contentsOf: input)
             try? stdin.fileHandleForWriting.close()

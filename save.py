@@ -12,6 +12,7 @@ Sites are described by the JSON files in sites/. See docs/adding-a-site.md.
 """
 import atexit
 import datetime
+import fcntl
 import hashlib
 import html
 import ipaddress
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -384,32 +386,31 @@ def account_in(meta):
         if not isinstance(value, str):
             continue
         value = " ".join(value.split())
-        if (not value or value.isdigit() or value in ("NA", "[deleted]")
+        if (not value or value.isdigit() or value in ("NA", "[deleted]") or "://" in value
                 or re.fullmatch(r"UC[\w-]{22}", value)):
             continue
         return value[:80]
     return None
 
 
-def account_from(tmp):
-    """The account the downloaders found: yt-dlp's account.json, then gallery-dl's metadata files."""
-    for folder, _, names in os.walk(tmp):
-        for name in sorted(names, key=lambda n: n != ACCOUNT_FILE):
-            if not name.endswith(".json"):
-                continue
-            path = Path(folder, name)
+def account_from(tmp, sub=None):
+    """Read only the successful downloader's metadata, never a failed attempt's."""
+    paths = [Path(tmp) / ACCOUNT_FILE] if sub in (None, "v") else []
+    if sub in (None, "g"):
+        paths.extend(sorted((Path(tmp) / "g").glob("*.json")))
+    for path in paths:
+        try:
+            text = path.read_text(errors="replace") if path.stat().st_size < 5_000_000 else ""
+        except OSError:
+            continue
+        # yt-dlp adds one line per video. gallery-dl writes one document per file.
+        for doc in (text.splitlines() if path.name == ACCOUNT_FILE else [text]):
             try:
-                text = path.read_text(errors="replace") if path.stat().st_size < 5_000_000 else ""
-            except OSError:
+                found = account_in(json.loads(doc))
+            except ValueError:
                 continue
-            # yt-dlp adds one line per video. gallery-dl writes one document per file.
-            for doc in (text.splitlines() if name == ACCOUNT_FILE else [text]):
-                try:
-                    found = account_in(json.loads(doc))
-                except ValueError:
-                    continue
-                if found:
-                    return found
+            if found:
+                return found
     return None
 
 
@@ -440,7 +441,7 @@ def account_tag(account):
 def file_stem(key, number, account=None, naming="date", date=None):
     """The name of a saved file without its extension."""
     tag = account_tag(account)
-    template = NAMINGS.get(naming, NAMINGS["date"]) if tag else NAMINGS["date"]
+    template = NAMINGS.get(naming, NAMINGS["date"]) if tag and isinstance(naming, str) else NAMINGS["date"]
     return template.format(date=date or day(), account=tag, key=key, n=f"{number:02}")
 
 
@@ -448,9 +449,34 @@ def already_saved(folder, key):
     """Files of this post already in the folder, under any naming."""
     pattern = re.compile(r"(?:\d{4}-\d{2}-\d{2}_(?:@.+_)?|@.+_\d{4}-\d{2}-\d{2}_)"
                          + re.escape(key) + r"_\d{2,}\.[A-Za-z0-9]+")
+
+    def matches(path):
+        if not pattern.fullmatch(path.name):
+            return False
+        # A date-account name can have two possible post keys: @name_IG_abc_IG_xyz.
+        # Only in that case, consult the source link we wrote for Finder.
+        prefix = path.name.rsplit("_" + key + "_", 1)[0]
+        if "_@" not in prefix:
+            return True
+        markers = {"_" + rule.get("key", site["key"]) + "_" for site in SITES for rule in site["rules"]}
+        earlier = any(marker in prefix + "_" for marker in markers)
+        if not earlier and not any(marker in key for marker in markers):
+            return True
+        try:
+            raw = subprocess.check_output(["/usr/bin/xattr", "-px", "com.apple.metadata:kMDItemWhereFroms",
+                                           str(path)], stderr=subprocess.DEVNULL)
+            source = plistlib.loads(bytes.fromhex(raw.decode()))[0]
+            original = parse(source) if isinstance(source, str) else None
+            if original:
+                return original["key"] == key
+        except (OSError, subprocess.SubprocessError, ValueError, plistlib.InvalidFileException,
+                IndexError, KeyError, TypeError):
+            pass
+        # Without metadata, prefer the longest plausible post key.
+        return not earlier
+
     return sorted(p for p in folder.glob("*_" + key + "_*.*")
-                  if pattern.fullmatch(p.name) and p.is_file() and p.suffix.lower() in MEDIA
-                  and p.stat().st_size)
+                  if p.suffix.lower() in MEDIA and p.is_file() and p.stat().st_size and matches(p))
 
 
 # Why a download failed, from what the downloader printed. The first match wins.
@@ -506,6 +532,44 @@ def publish(path, dest, url=None):
             os.rename(path, dest)
 
 
+@contextmanager
+def defer_stop(committing=False):
+    """Finish a short critical section before acting on Cancel."""
+    if signal.getsignal(signal.SIGTERM) != stop:
+        yield
+        return
+    pending = False
+
+    def later(signum, frame):
+        nonlocal pending
+        pending = True
+
+    signal.signal(signal.SIGTERM, later)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, stop)
+    if pending and not committing:
+        raise Stopped()
+
+
+@contextmanager
+def downloader(cmd, tmp, out, errors):
+    # SIGTERM during Popen must not strand the downloader before we know its process group.
+    proc = None
+    try:
+        with defer_stop():
+            proc = subprocess.Popen(cmd, cwd=tmp, stdout=out, stderr=errors, start_new_session=True)
+        yield proc
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+
+
 def run_download(cmd, tmp, deadline):
     """Runs one downloader. Returns (exit code, new deadline, error output).
     The deadline moves forward whenever a file grows, so slow but steady downloads finish.
@@ -513,8 +577,7 @@ def run_download(cmd, tmp, deadline):
     if time.monotonic() >= deadline:
         raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS)
     sizes = {}
-    with tempfile.TemporaryFile() as errors, tempfile.TemporaryFile() as out, subprocess.Popen(
-            cmd, cwd=tmp, stdout=out, stderr=errors, start_new_session=True) as proc:
+    with tempfile.TemporaryFile() as errors, tempfile.TemporaryFile() as out, downloader(cmd, tmp, out, errors) as proc:
         read, partial, shown = 0, b"", None
 
         def output():
@@ -534,34 +597,27 @@ def run_download(cmd, tmp, deadline):
                     shown = int(value)
                     tell(PROGRESS, f"{value:.1f}")
 
-        try:
-            while True:
-                for folder, _, files in os.walk(tmp):
-                    for name in files:
-                        try:
-                            stat = os.stat(os.path.join(folder, name))
-                        except FileNotFoundError:
-                            continue  # The downloader may have moved a finished part file.
-                        if stat.st_size > sizes.get(stat.st_ino, 0):
-                            sizes[stat.st_ino] = stat.st_size
-                            deadline = time.monotonic() + IDLE_SECONDS
+        while True:
+            for folder, _, files in os.walk(tmp):
+                for name in files:
+                    try:
+                        stat = os.stat(os.path.join(folder, name))
+                    except FileNotFoundError:
+                        continue  # The downloader may have moved a finished part file.
+                    if stat.st_size > sizes.get(stat.st_ino, 0):
+                        sizes[stat.st_ino] = stat.st_size
+                        deadline = time.monotonic() + IDLE_SECONDS
+            progress()
+            if proc.poll() is not None:
                 progress()
-                if proc.poll() is not None:
-                    progress()
-                    return proc.returncode, deadline, output()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS, stderr=output().encode())
-                try:
-                    proc.wait(timeout=min(0.25, remaining))
-                except subprocess.TimeoutExpired:
-                    pass
-        finally:
-            if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                return proc.returncode, deadline, output()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS, stderr=output().encode())
+            try:
+                proc.wait(timeout=min(0.25, remaining))
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def fingerprint(path):
@@ -790,18 +846,30 @@ def download(post):
                     ["file", "-b", "--mime-type", str(files[0])]).startswith(b"image/"):
                 continue
             if files:
-                account = account_from(tmp)
-                saved = []
+                account = account_from(tmp, sub)
+                # Convert the entire post first. Cancelling a later video must not leave an
+                # incomplete post that looks like a duplicate on the next attempt.
+                ready = []
                 for i, p in enumerate(files, 1):
-                    stem = file_stem(key, i, account, config.get("naming", "date"))
-                    converted = Path(tmp) / f"{stem}.mp4"
+                    converted = Path(tmp) / f"converted-{i}.mp4"
                     if needs_conversion(p):
                         tell(STAGE, "convert")
                         lossless_copy(p, converted)
                         p = converted
-                    dest = ROOT / (stem + p.suffix.lower())
-                    publish(p, dest, source)
-                    saved.append(dest)
+                    ready.append(p)
+                saved = []
+                number = 0
+                with defer_stop(committing=True):
+                    for p in ready:
+                        # On a case-insensitive volume, IG_Abc and IG_abc can collide.
+                        while True:
+                            number += 1
+                            stem = file_stem(key, number, account, config.get("naming", "date"))
+                            dest = ROOT / (stem + p.suffix.lower())
+                            if not os.path.lexists(dest):
+                                break
+                        publish(p, dest, source)
+                        saved.append(dest)
                 return result(True, f"Saved {len(saved)} from {name} to {ROOT.name}", saved,
                               account=account, **about)
     if cookie_problem:
@@ -881,6 +949,15 @@ def doctor():
     return {"checks": checks}
 
 
+@contextmanager
+def tool_lock(mode):
+    """Downloads can share the tools, but an update must not replace them mid-import."""
+    SUPPORT.mkdir(parents=True, exist_ok=True)
+    with (SUPPORT / "vendor.lock").open("a") as lock:
+        fcntl.flock(lock, mode)
+        yield
+
+
 def update():
     """Updates the yt-dlp and gallery-dl that Grabbit carries, into Application Support.
     Installs into a new folder first, so a failed update leaves the working copy alone."""
@@ -901,9 +978,10 @@ def update():
                       reason="update")
     old = SUPPORT / "vendor.old"
     shutil.rmtree(old, ignore_errors=True)
-    if (SUPPORT / "vendor").exists():
-        (SUPPORT / "vendor").rename(old)
-    fresh.rename(SUPPORT / "vendor")
+    with tool_lock(fcntl.LOCK_EX), defer_stop():
+        if (SUPPORT / "vendor").exists():
+            (SUPPORT / "vendor").rename(old)
+        fresh.rename(SUPPORT / "vendor")
     shutil.rmtree(old, ignore_errors=True)
     (SUPPORT / "last-update").write_text(str(int(time.time())))
     after = {name: version_of(cmd) for name, cmd in (("yt-dlp", ytdlp_command()), ("gallery-dl", gallery_command()))}
@@ -950,7 +1028,12 @@ def stop(signum, frame):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
     try:
-        out = main(sys.argv[1], sys.stdin.buffer.read() if sys.argv[1] in ("url", "png") else b"")
+        mode = sys.argv[1]
+        # The app snapshots Save To when a grab joins the queue. Older callers use config.json.
+        if mode in ("url", "png") and len(sys.argv) == 3:
+            ROOT = Path(sys.argv[2])
+        with tool_lock(fcntl.LOCK_SH) if mode in ("url", "doctor") else nullcontext():
+            out = main(mode, sys.stdin.buffer.read() if mode in ("url", "png") else b"")
     except Stopped:
         out = result(False, "This took too long, so Grabbit stopped it.", reason="stopped")
     except OSError as e:

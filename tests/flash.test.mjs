@@ -88,3 +88,17 @@ test("nothing found, nothing drawn; and never an error", () => {
         /a\.jpg/)
     broken.window.close()
 })
+
+test("the outline leaves page content alone and cleans up if animation fails", async () => {
+    const dom = page("https://example.com/",
+        "<body><div data-grabbit-flash>page content</div><img id=pic src='https://cdn.example.com/a.jpg'></body>",
+        { pic: [0, 0, 300, 300] })
+    const { document } = dom.window
+    const before = document.body.innerHTML
+    dom.window.requestAnimationFrame = () => { throw new Error("animation unavailable") }
+    assert.match(resolve([], dom.window.location, document, document.querySelector("#pic")), /a\.jpg/)
+    assert.equal(document.body.innerHTML, before)
+    await sleep(800)
+    assert.equal(document.documentElement.querySelector(":scope > [data-grabbit-flash]"), null)
+    dom.window.close()
+})

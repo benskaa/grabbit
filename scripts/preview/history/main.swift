@@ -87,7 +87,9 @@ add([samples.appendingPathComponent("deleted.jpg").path], "https://example.com/"
 
 let history = History(file: samples.appendingPathComponent("history.json"), grabs: grabs)
 let before = history.grabs.count
-history.prune()
+var scanned = false
+history.prune { scanned = true }
+while !scanned { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 let pruned = "Pruning kept \(history.grabs.count) of \(before) grabs (the deleted file's grab goes, the missing drive's stays)."
 let controller = HistoryWindow(history: history)
 controller.build()

@@ -133,7 +133,9 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
     func reload() {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         shown = history.grabs.filter { grab in
-            words.isEmpty || words.allSatisfy { grab.searchText.localizedStandardContains($0) }
+            guard !words.isEmpty else { return true }
+            let text = grab.searchText
+            return words.allSatisfy { text.localizedStandardContains($0) }
         }
         collection.reloadData()
         let count = history.grabs.count

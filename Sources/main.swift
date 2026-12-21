@@ -114,7 +114,11 @@ func captureScript() -> URL? {
 
 let asideCLI = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/aside")
 
-class Actions: NSObject {
+class Actions: NSObject, NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(showLast) || !lastSaved.isEmpty
+    }
+
     var capturing = false
 
     @objc func openFolder() { NSWorkspace.shared.open(Config.shared.saveFolder) }
@@ -258,7 +262,7 @@ class Actions: NSObject {
         Config.shared.save()
     }
 
-    /// save.py reads the folder from config.json on every run, so the next grab goes there.
+    /// The next grab uses the new folder.
     func useFolder(_ folder: URL) {
         Config.shared.folder = folder
         Config.shared.save()
@@ -292,7 +296,8 @@ class Actions: NSObject {
 
     func enqueue(_ data: Data, mode: String, link: String?) {
         pending += 1
-        let job = EngineJob()
+        // Save To applies to new grabs. Waiting ones keep the folder chosen for them.
+        let job = EngineJob(folder: Config.shared.saveFolder)
         jobs.append(job)
         updateCancelItem()
         show("Saving …", "")
@@ -312,7 +317,7 @@ class Actions: NSObject {
             downloadStage = nil
             self.jobs.removeAll { $0 === job }
             self.updateCancelItem()
-            if job.isCancelled {
+            if job.isCancelled && answer?["ok"] as? Bool != true {
                 // The user asked for it. No joke, no sound, no notification.
                 show("Download cancelled.", "×")
                 return
@@ -335,7 +340,6 @@ class Actions: NSObject {
             show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? "✓" : "!")
             if ok {
                 lastSaved = files
-                showLastItem.isEnabled = !files.isEmpty
                 History.shared.record(files: files,
                                       page: answer["page"] as? String ?? link,
                                       site: answer["site"] as? String ?? (mode == "png" ? "Copied image" : nil),
@@ -360,8 +364,7 @@ cancelItem.isHidden = true
 menu.addItem(.separator())
 _ = add("Save copied link", #selector(Actions.save))
 _ = add("Save copied image", #selector(Actions.saveImage))
-let showLastItem = add("Show last saved in Finder", #selector(Actions.showLast))
-showLastItem.isEnabled = false
+_ = add("Show last saved in Finder", #selector(Actions.showLast))
 _ = add("Open save folder", #selector(Actions.openFolder))
 
 /// Fills the Save To and Recent submenus each time one opens.

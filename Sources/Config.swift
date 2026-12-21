@@ -24,13 +24,17 @@ struct Shortcut: Equatable {
 final class Config {
     static let supportFolder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Grabbit")
-    static let file = supportFolder.appendingPathComponent("config.json")
+    private let file: URL
     static let defaultFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Grabbit")
-    static let shared = Config()
+    static let shared = Config(file: supportFolder.appendingPathComponent("config.json"))
 
+    private var folderChanged = false
     /// Setting a folder also puts it first in recentFolders, for the Save To menu.
     var folder: URL? {
-        didSet { if let folder { remember(folder) } }
+        didSet {
+            folderChanged = true
+            if let folder { remember(folder) }
+        }
     }
     /// Folders saved to lately, newest first, at most maxRecentFolders. The current one included.
     var recentFolders: [URL] = []
@@ -50,15 +54,17 @@ final class Config {
     /// The folder to save to. Falls back to ~/Documents/Grabbit until one is chosen.
     var saveFolder: URL { folder ?? Config.defaultFolder }
 
-    private init() {
-        guard let data = try? Data(contentsOf: Config.file),
+    init(file: URL) {
+        self.file = file
+        guard let data = try? Data(contentsOf: file),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if let path = json["folder"] as? String, !path.isEmpty {
-            folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
         }
         if let s = json["shortcut"] as? [String: Any], let code = s["keyCode"] as? Int,
-           let modifiers = s["modifiers"] as? Int, let label = s["label"] as? String {
-            shortcut = Shortcut(keyCode: UInt32(code), modifiers: UInt32(modifiers), label: label)
+           let modifiers = s["modifiers"] as? Int, let label = s["label"] as? String,
+           let keyCode = UInt32(exactly: code), let flags = UInt32(exactly: modifiers) {
+            shortcut = Shortcut(keyCode: keyCode, modifiers: flags, label: label)
         }
         quality = json["quality"] as? String ?? quality
         notifications = json["notifications"] as? Bool ?? notifications
@@ -66,13 +72,13 @@ final class Config {
         setupDone = json["setupDone"] as? Bool ?? false
         naming = json["naming"] as? String ?? naming
         recentFolders = (json["recentFolders"] as? [String] ?? []).filter { !$0.isEmpty }
-            .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-        if let folder, !recentFolders.contains(folder) { recentFolders.insert(folder, at: 0) }
+            .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
+        if let folder { remember(folder) }
         recentFolders = Array(recentFolders.prefix(Config.maxRecentFolders))
     }
 
     private func remember(_ url: URL) {
-        recentFolders.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
+        recentFolders.removeAll { $0.standardizedFileURL.path == url.standardizedFileURL.path }
         recentFolders.insert(url, at: 0)
         recentFolders = Array(recentFolders.prefix(Config.maxRecentFolders))
     }
@@ -84,8 +90,21 @@ final class Config {
 
     func save() {
         // Keep keys this version doesn't know about.
-        var json = (try? Data(contentsOf: Config.file))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        var json: [String: Any] = [:]
+        do {
+            let data = try Data(contentsOf: file)
+            if let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                json = saved
+            } else {
+                try preserveInvalidFile(file)
+            }
+        } catch CocoaError.fileReadNoSuchFile {
+            // First run.
+        } catch { return }
+        // The installer can choose a folder while the previous copy is still open.
+        if !folderChanged, let path = json["folder"] as? String, !path.isEmpty, path != folder?.path {
+            folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        }
         if let folder { json["folder"] = folder.path }
         json["shortcut"] = ["keyCode": Int(shortcut.keyCode), "modifiers": Int(shortcut.modifiers), "label": shortcut.label]
         json["quality"] = quality
@@ -94,9 +113,17 @@ final class Config {
         json["setupDone"] = setupDone
         json["naming"] = naming
         json["recentFolders"] = recentFolders.map(\.path)
-        try? FileManager.default.createDirectory(at: Config.supportFolder, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: Config.file)
+            do {
+                try data.write(to: file, options: .atomic)
+                folderChanged = false
+            } catch { return }
         }
     }
+}
+
+/// Keep the original if we can only recover part of a settings or history file.
+func preserveInvalidFile(_ file: URL) throws {
+    try FileManager.default.copyItem(at: file, to: file.appendingPathExtension("invalid-" + UUID().uuidString))
 }

@@ -250,7 +250,7 @@ const link = await tab.evaluate(() => {
                 right = Math.min(r.right, width - inset); bottom = Math.min(r.bottom, height - inset)
             }
 
-            for (const old of document.querySelectorAll("[data-grabbit-flash]")) old.remove()
+            for (const old of root.querySelectorAll(':scope > div[data-grabbit-flash][aria-hidden="true"]')) old.remove()
             const ring = document.createElement("div")
             ring.setAttribute("data-grabbit-flash", "")
             ring.setAttribute("aria-hidden", "true")
@@ -265,13 +265,13 @@ const link = await tab.evaluate(() => {
             for (const [name, value] of Object.entries(style)) ring.style.setProperty(name, value, "important")
             // The system accent colour where the browser knows it. Ignored where it doesn't.
             ring.style.setProperty("border-color", "AccentColor", "important")
+            view.setTimeout(() => ring.remove(), 620)
             root.appendChild(ring)
             view.requestAnimationFrame(() => ring.style.setProperty("opacity", "1", "important"))
             view.setTimeout(() => {
                 ring.style.setProperty("transition", "opacity 300ms ease-in", "important")
                 ring.style.setProperty("opacity", "0", "important")
             }, 260)
-            view.setTimeout(() => ring.remove(), 620)
         } catch (e) {}  // Showing it must never stop the grab.
     }
     // </core>
