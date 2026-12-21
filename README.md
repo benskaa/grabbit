@@ -4,7 +4,7 @@ Peker du på noe i nettleseren og trykker **⌃⌥S**, så lastes det ned. Liten
 
 Støtter i dag Instagram, X/Twitter, Reddit, YouTube og Vimeo. Mer kommer, blant annet Behance og Pinterest.
 
-Peker du på et innlegg i en liste, tas det. Ellers tas siden du står på. Snarveien virker i [Aside](https://aside.studio) (nettleseren). «Lagre kopiert lenke» i menyen virker uten.
+Peker du på et innlegg i en liste, tas det. Ellers tas siden du står på. Snarveien virker i Aside (nettleseren). «Lagre kopiert lenke» i menyen virker uten.
 
 ## Krever
 - Mac med Aside og kommandolinjeverktøyet `~/.local/bin/aside`
