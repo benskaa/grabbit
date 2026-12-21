@@ -16,7 +16,13 @@ enum Menus {
             // Two folders with the same name get their parent folder after it.
             var title = names[index]
             if names.filter({ $0 == title }).count > 1 {
-                title += " \u{2013} " + folder.deletingLastPathComponent().lastPathComponent
+                let parent = folder.deletingLastPathComponent()
+                let ambiguous = list.contains {
+                    $0.lastPathComponent == folder.lastPathComponent && !same($0, folder)
+                        && $0.deletingLastPathComponent().lastPathComponent == parent.lastPathComponent
+                }
+                let path = (parent.path as NSString).abbreviatingWithTildeInPath
+                title += " \u{2013} " + (ambiguous ? path : parent.lastPathComponent)
             }
             let item = menu.addItem(withTitle: title, action: pick, keyEquivalent: "")
             item.target = target
