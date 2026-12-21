@@ -1,0 +1,22 @@
+{
+  "name": "Pinterest",
+  "key": "Pinterest",
+  "rules": [
+    {
+      "host": "(?:[a-z]{2}\\.)?pinterest\\.[a-z.]{2,6}",
+      "url": "/pin/(\\d+)/?",
+      "id": "$1",
+      "canonical": "https://www.pinterest.com/pin/$1/"
+    },
+    {
+      "host": "pin\\.it",
+      "url": "/([\\w-]+)/?",
+      "id": "$1",
+      "canonical": "https://pin.it/$1"
+    }
+  ],
+  "capture": {
+    "cards": ["[data-test-id='pin']", "[data-test-id='pinWrapper']", "[role='listitem']"],
+    "links": ["a[href*='/pin/']"]
+  }
+}

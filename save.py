@@ -1,9 +1,22 @@
+"""Grabbit's download engine.
+
+Run as `python3 -I save.py <mode>`, with input on stdin and one line of JSON on stdout.
+
+Modes:
+  url     stdin is text with one post link. Downloads it.
+  png     stdin is a PNG. Saves it.
+  doctor  Checks the tools Grabbit needs.
+  update  Updates the download tools.
+
+Sites are described by the JSON files in sites/. See docs/adding-a-site.md.
+"""
 import datetime
 import hashlib
 import json
 import os
 import plistlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -12,68 +25,147 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-def _mappe():
-    try:
-        config = json.loads((Path.home() / "Library/Application Support/Grabbit/config.json").read_text())
-        return Path(os.path.expanduser(config["folder"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        return Path.home() / "Documents/Grabbit"
-
-
-ROOT = _mappe()
-DAY = datetime.date.today().isoformat()
-os.environ["PATH"] = "/opt/homebrew/bin:/usr/bin:/bin"
+HERE = Path(__file__).resolve().parent
+SUPPORT = Path.home() / "Library/Application Support/Grabbit"
+os.environ["PATH"] = ":".join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin",
+                               "/usr/bin", "/bin"])
 MEDIA = {".jpg", ".jpeg", ".webp", ".png", ".gif", ".avif", ".mp4", ".webm", ".mov", ".mkv", ".m4v"}
+IDLE_SECONDS = 15
+HOST_PREFIX = re.compile(r"^(?:www|mobile|old|new|m)\.")
 
 
-def post(url):
+# ---------------------------------------------------------------- configuration
+
+def load_config():
+    config = {"folder": "~/Documents/Grabbit", "quality": "compatible"}
+    try:
+        config.update(json.loads((SUPPORT / "config.json").read_text()))
+    except (OSError, ValueError):
+        pass
+    return config
+
+
+def root_folder():
+    return Path(os.path.expanduser(str(load_config().get("folder") or "~/Documents/Grabbit")))
+
+
+ROOT = root_folder()
+
+
+def day():
+    return datetime.date.today().isoformat()
+
+
+# ---------------------------------------------------------------- site plugins
+
+def load_sites():
+    """Bundled sites first, then the user's own in ~/Library/Application Support/Grabbit/sites.
+    A user file with the same name replaces the bundled one."""
+    files = {}
+    for folder in (HERE / "sites", SUPPORT / "sites"):
+        if folder.is_dir():
+            for path in sorted(folder.glob("*.json")):
+                files[path.name] = path
+    sites = []
+    for name, path in sorted(files.items()):
+        try:
+            sites.append(json.loads(path.read_text()))
+        except (OSError, ValueError):
+            print(f"Skipped broken site file {name}", file=sys.stderr)
+    return sites
+
+
+SITES = load_sites()
+
+
+def expand(template, match):
+    """$1..$9 are the regex groups of the match. $0 is the whole matched path."""
+    return re.sub(r"\$(\d)", lambda x: (match.group(int(x[1])) if int(x[1]) else match.string) or "", template)
+
+
+def parse(url):
+    """Returns a dict describing the post, or None if no site recognises the link."""
     u = urlsplit(url)
-    host = re.sub(r"^(www|mobile|old|new|m)\.", "", u.netloc.lower())
-    if u.scheme != "https":
-        return
-    if host == "instagram.com":
-        m = re.fullmatch(r"/(?:[\w.]+/)?(p|reels?|tv)/([\w-]+)/?", u.path)
-        if m:
-            return "IG_" + m[2], "https://www.instagram.com/p/" + m[2] + "/"
-    if host in ("x.com", "twitter.com"):
-        m = re.fullmatch(r"/(\w+|i/web)/status/(\d+)(?:/(?:photo|video)/\d+)?/?", u.path)
-        if m:
-            return "X_" + m[2], f"https://x.com/{m[1]}/status/{m[2]}"
-    if host == "behance.net":
-        m = re.fullmatch(r"/gallery/(\d+)(?:/[^/]*)?/?", u.path)
-        if m:
-            return "Behance_" + m[1], "https://www.behance.net/gallery/" + m[1]
-    if re.fullmatch(r"(?:[a-z]{2}\.)?pinterest\.[a-z.]{2,6}", host):
-        m = re.fullmatch(r"/pin/(\d+)/?", u.path)
-        if m:
-            return "Pinterest_" + m[1], "https://www.pinterest.com/pin/" + m[1] + "/"
-    if host == "pin.it":
-        m = re.fullmatch(r"/([\w-]+)/?", u.path)
-        if m:
-            return "Pinterest_" + m[1], "https://pin.it/" + m[1]
-    if host in ("vimeo.com", "player.vimeo.com"):
-        m = re.fullmatch(r"/(?:video/|channels/[\w-]+/|groups/[\w-]+/videos/|album/\d+/video/|ondemand/[\w-]+/)?(\d{6,})(?:/([0-9a-f]{8,}))?/?", u.path)
-        if m:
-            return "VM_" + m[1], "https://vimeo.com/" + m[1] + ("/" + m[2] if m[2] else "")
-    if host in ("youtube.com", "youtu.be"):
-        if host == "youtu.be":
-            m = re.fullmatch(r"/([\w-]{11})", u.path)
-        elif u.path == "/watch":
-            m = re.fullmatch(r"v=([\w-]{11})(?:&.*)?", u.query) or re.search(r"(?:^|&)v=([\w-]{11})(?:&|$)", u.query)
-        else:
-            m = re.fullmatch(r"/(?:shorts|live)/([\w-]{11})/?", u.path)
-        if m:
-            return "YT_" + m[1], "https://www.youtube.com/watch?v=" + m[1]
-    if u.netloc == "i.redd.it" and re.fullmatch(r"/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|webp|png|gif)", u.path):
-        return "RedditImg_" + Path(u.path).stem, "https://i.redd.it" + u.path
-    if host in ("reddit.com", "redd.it"):
-        pattern = r"/([a-z0-9]+)/?" if host == "redd.it" else r"/(?:(?:r/\w+/)?comments|gallery)/([a-z0-9]+)(?:/.*)?"
-        m = re.fullmatch(pattern, u.path)
-        if m:
-            return "Reddit_" + m[1], "https://www.reddit.com/comments/" + m[1] + "/"
-        if host == "reddit.com" and re.fullmatch(r"/r/\w+/s/\w+/?", u.path):
-            return "Reddit_" + u.path.strip("/").split("/")[-1], "https://www.reddit.com" + u.path
+    if u.scheme != "https" or not u.hostname:
+        return None
+    host = HOST_PREFIX.sub("", u.hostname.lower())
+    for site in SITES:
+        for rule in site["rules"]:
+            if not re.fullmatch(rule["host"], host):
+                continue
+            target = u.path + ("?" + u.query if rule.get("query") and u.query else "")
+            m = re.fullmatch(rule["url"], target)
+            if not m:
+                continue
+            canonical = expand(rule["canonical"], m)
+            return {
+                "site": site,
+                "key": rule.get("key", site["key"]) + "_" + expand(rule["id"], m),
+                "source": canonical,
+                "video_url": expand(rule["videoUrl"], m) if "videoUrl" in rule else canonical,
+                "methods": [rule["method"]] if "method" in rule
+                           else site.get("download", {}).get("methods", ["gallery", "video"]),
+            }
+    return None
 
+
+# ---------------------------------------------------------------- tools
+
+def tool(name):
+    for folder in (SUPPORT / "bin", HERE / "bin"):
+        p = folder / name
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return shutil.which(name)
+
+
+def gallery_command():
+    for folder in (SUPPORT / "vendor", HERE / "vendor"):
+        if (folder / "gallery_dl").is_dir():
+            return [sys.executable, "-I", "-c",
+                    "import sys; sys.path.insert(0, sys.argv.pop(1)); from gallery_dl import main; main()",
+                    str(folder)]
+    found = tool("gallery-dl")
+    return [found] if found else None
+
+
+# ---------------------------------------------------------------- results
+
+def result(ok, message, files=(), reason=None):
+    return {"ok": ok, "message": message, "files": [str(f) for f in files], "reason": reason}
+
+
+# Why a download failed, from what the downloader printed. The first match wins.
+FAILURES = [
+    ("drm", r"DRM", "This video is DRM protected, so it can't be downloaded."),
+    ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
+     "ffmpeg is missing. Install it with: brew install ffmpeg"),
+    ("login", r"\blog ?in\b|logged.in|sign in|authentication|cookies|age.restricted|confirm your age",
+     "This post needs a login, so Grabbit can't get it."),
+    ("private", r"private|members only|only available to|not available in your",
+     "This post is private or not available to you."),
+    ("missing", r"\b404\b|not found|no longer available|has been removed|does not exist|deleted|unavailable",
+     "The post is gone or unavailable."),
+    ("ratelimit", r"\b429\b|rate.?limit|too many requests",
+     "The site is limiting requests. Try again in a few minutes."),
+    ("network", r"timed out|temporary failure|network is unreachable|connection (?:refused|reset|error)|"
+                r"getaddrinfo|name or service|\bssl\b",
+     "Could not reach the site. Check your connection."),
+]
+
+
+def explain(errors, missing_tools):
+    text = "\n".join(errors)
+    for reason, pattern, message in FAILURES:
+        if re.search(pattern, text, re.I):
+            return reason, message
+    if missing_tools:
+        name = missing_tools[0]
+        return "tool", f"{name} is missing. Open Settings to see how to install it."
+    return "failed", "Could not download this post."
+
+
+# ---------------------------------------------------------------- downloading
 
 def publish(path, dest, url=None):
     if url:
@@ -87,35 +179,19 @@ def publish(path, dest, url=None):
         pass
 
 
-def missing(key, source):
-    return "Download failed."
-
-
-def save(url):
-    try:
-        parsed = post(url)
-    except ValueError:
-        return "Invalid link."
-    if not parsed:
-        return "Unknown link. Copy it from the post itself."
-    key, source = parsed
-    try:
-        result = download(key, source)
-    except (OSError, subprocess.SubprocessError):
-        return missing(key, source)
-    return result
-
-
-IDLE_SECONDS = 15
-
-
 def run_download(cmd, tmp, deadline):
-    # Both methods share a deadline. Also watch partial files and audio/video merging.
+    """Runs one downloader. Returns (exit code, new deadline, error output).
+    The deadline moves forward whenever a file grows, so slow but steady downloads finish."""
     if time.monotonic() >= deadline:
         raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS)
     sizes = {}
-    with subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          start_new_session=True) as proc:
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+            cmd, cwd=tmp, stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True) as proc:
+
+        def output():
+            errors.seek(0)
+            return errors.read()[-4000:].decode(errors="replace")
+
         try:
             while True:
                 for folder, _, files in os.walk(tmp):
@@ -128,10 +204,10 @@ def run_download(cmd, tmp, deadline):
                             sizes[stat.st_ino] = stat.st_size
                             deadline = time.monotonic() + IDLE_SECONDS
                 if proc.poll() is not None:
-                    return proc.returncode, deadline
+                    return proc.returncode, deadline, output()
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS)
+                    raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS, stderr=output().encode())
                 try:
                     proc.wait(timeout=min(0.25, remaining))
                 except subprocess.TimeoutExpired:
@@ -172,43 +248,59 @@ def lossless_copy(path, target):
         raise OSError("Picture or audio differs from the original")
 
 
-def download(key, source):
-    if any(p.is_file() and p.suffix.lower() in MEDIA and p.stat().st_size
-           for p in ROOT.glob("????-??-??_" + key + "_*.*")):
-        return f"Already in {ROOT.name}"
-    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".stil-") as tmp:
-        gallery_dl = next((p for p in (Path.home() / ".local/bin/gallery-dl", Path("/opt/homebrew/bin/gallery-dl"))
-                           if p.exists()), Path("gallery-dl"))
-        gallery = [str(gallery_dl), "--config-ignore",
-                   "-R", "1", "--http-timeout", "15", "-D", tmp + "/g", source]
-        video = ["yt-dlp", "--ignore-config", "--no-playlist", "--socket-timeout", "15",
-                 "-R", "1", "--merge-output-format", "mp4", "-o", tmp + "/v/%(autonumber)s.%(ext)s", source]
-        commands = [(gallery, "g"), (video, "v")]
-        if key.startswith("RedditImg_"):
-            target = Path(tmp) / "img" / Path(source).name
+def build_commands(post, tmp, config):
+    """The downloaders to try, in order. Returns (commands, tools that are missing)."""
+    download = post["site"].get("download", {})
+    commands, missing = [], []
+    for method in post["methods"]:
+        if method == "direct":
+            target = Path(tmp) / "img" / Path(post["source"]).name
             target.parent.mkdir()
-            commands = [(["/usr/bin/curl", "-q", "-fsS",
-                          "-o", str(target), source], "img")]
-        elif key.startswith(("Reddit", "YT_", "VM_")):
-            commands.reverse()
-            if key.startswith("YT_"):
-                # H.264 up to 1080p opens in Premiere without conversion.
-                video[1:1] = ["-S", "vcodec:h264,res,acodec:m4a"]
-        if key.startswith("VM_"):
-            # The Vimeo page requires login. The embedded player works with Vimeo as referer.
-            vid, _, code = source.removeprefix("https://vimeo.com/").partition("/")
-            video[-1] = "https://player.vimeo.com/video/" + vid + ("?h=" + code if code else "")
-            video[1:1] = ["--referer", "https://vimeo.com/"]
+            commands.append((["/usr/bin/curl", "-q", "-fsS", "-o", str(target), post["source"]], "img"))
+        elif method == "gallery":
+            base = gallery_command()
+            if base is None:
+                missing.append("gallery-dl")
+                continue
+            commands.append((base + ["--config-ignore", "-R", "1", "--http-timeout", "15",
+                                     "-D", tmp + "/g", post["source"]], "g"))
+        elif method == "video":
+            ytdlp = tool("yt-dlp")
+            if ytdlp is None:
+                missing.append("yt-dlp")
+                continue
+            args = list(download.get("videoArgs", []))
+            if config.get("quality", "compatible") == "compatible":
+                args += download.get("compatibleArgs", [])
+            commands.append(([ytdlp, "--ignore-config", "--no-playlist", "--socket-timeout", "15",
+                              "-R", "1", "--merge-output-format", "mp4",
+                              "-o", tmp + "/v/%(autonumber)s.%(ext)s"] + args + [post["video_url"]], "v"))
+    return commands, missing
+
+
+def download(post):
+    key, source, name = post["key"], post["source"], post["site"]["name"]
+    existing = sorted(p for p in ROOT.glob("????-??-??_" + key + "_*.*")
+                      if p.is_file() and p.suffix.lower() in MEDIA and p.stat().st_size)
+    if existing:
+        return result(True, f"Already in {ROOT.name}", existing)
+    config = load_config()
+    errors = []
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".grabbit-") as tmp:
+        commands, missing = build_commands(post, tmp, config)
         deadline = time.monotonic() + IDLE_SECONDS
         for cmd, sub in commands:
             try:
-                code, deadline = run_download(cmd, tmp, deadline)
+                code, deadline, err = run_download(cmd, tmp, deadline)
+                errors.append(err)
                 # gallery-dl exits non-zero when one file of many fails. Keep what arrived.
                 # Other tools can leave partial intermediate files, so they must succeed.
                 if code and sub != "g":
                     continue
-            except subprocess.TimeoutExpired:
-                break
+            except subprocess.TimeoutExpired as e:
+                errors.append((e.stderr or b"").decode(errors="replace"))
+                return result(False, f"No progress for {IDLE_SECONDS} seconds. Check your connection.",
+                              reason="timeout")
             except OSError:
                 continue
             files = sorted(p for p in (Path(tmp) / sub).glob("*") if p.is_file()
@@ -217,36 +309,126 @@ def download(key, source):
                     ["file", "-b", "--mime-type", str(files[0])]).startswith(b"image/"):
                 continue
             if files:
-                ready = []
+                saved = []
                 for i, p in enumerate(files, 1):
-                    stem = f"{DAY}_{key}_{i:02}"
+                    stem = f"{day()}_{key}_{i:02}"
                     converted = Path(tmp) / f"{stem}.mp4"
                     if needs_conversion(p):
                         lossless_copy(p, converted)
                         p = converted
-                    ready.append((p, ROOT / (stem + p.suffix.lower())))
-                for path, dest in ready:
-                    publish(path, dest, source)
-                return f"Saved {len(files)} to {ROOT.name}"
-    return missing(key, source)
+                    dest = ROOT / (stem + p.suffix.lower())
+                    publish(p, dest, source)
+                    saved.append(dest)
+                return result(True, f"Saved {len(saved)} from {name} to {ROOT.name}", saved)
+    reason, message = explain(errors, missing)
+    return result(False, message, reason=reason)
 
 
-def main(mode, data):
-    ROOT.mkdir(exist_ok=True)
+def save_link(url):
+    try:
+        post = parse(url)
+    except ValueError:
+        return result(False, "That is not a valid link.", reason="invalid")
+    if not post:
+        return result(False, "Grabbit doesn't support this link yet. Copy it from the post itself.",
+                      reason="unsupported")
+    try:
+        return download(post)
+    except FileNotFoundError as e:
+        if "ff" in str(e):
+            return result(False, "ffmpeg is missing. Install it with: brew install ffmpeg", reason="ffmpeg")
+        return result(False, "Could not download this post.", reason="failed")
+    except (OSError, subprocess.SubprocessError):
+        return result(False, "Could not download this post.", reason="failed")
+
+
+def save_image(data):
+    key = hashlib.sha256(data).hexdigest()[:20]
+    existing = list(ROOT.glob("*_Image_" + key + ".png"))
+    if existing:
+        return result(True, f"Already in {ROOT.name}", existing)
+    dest = ROOT / f"{day()}_Image_{key}.png"
+    with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".image-") as f:
+        f.write(data)
+        f.flush()
+        publish(f.name, dest)
+    return result(True, f"Saved image to {ROOT.name}", [dest])
+
+
+# ---------------------------------------------------------------- doctor and update
+
+def version_of(cmd, flag="--version"):
+    try:
+        out = subprocess.run(cmd + [flag], capture_output=True, text=True, timeout=20)
+        return out.stdout.strip().splitlines()[0] if out.returncode == 0 and out.stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def doctor():
+    checks = []
+
+    def add(name, version, fix):
+        checks.append({"name": name, "ok": bool(version), "detail": version or "Not found", "fix": fix})
+
+    add("Python", sys.version.split()[0] if sys.executable else None, "xcode-select --install")
+    ytdlp = tool("yt-dlp")
+    add("yt-dlp", version_of([ytdlp]) if ytdlp else None, "brew install yt-dlp")
+    gallery = gallery_command()
+    add("gallery-dl", version_of(gallery) if gallery else None, "brew install gallery-dl")
+    ffmpeg = tool("ffmpeg")
+    add("ffmpeg", (version_of([ffmpeg], "-version") or "").split(" Copyright")[0] if ffmpeg else None,
+        "brew install ffmpeg")
+    aside = Path.home() / ".local/bin/aside"
+    add("Aside command-line tool", "Found" if aside.exists() else None,
+        "Install Aside from its website. Needed for the hotkey. Saving copied links works without it.")
+    return {"checks": checks}
+
+
+def update():
+    notes, failed = [], False
+    managed = SUPPORT / "bin" / "yt-dlp"
+    bundled = HERE / "bin" / "yt-dlp"
+    if not managed.exists() and bundled.exists():
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(bundled, managed)
+    if managed.exists():
+        run = subprocess.run([str(managed), "-U"], capture_output=True, text=True, timeout=180)
+        failed |= run.returncode != 0
+        notes.append("yt-dlp: " + (run.stdout.strip().splitlines() or ["checked"])[-1])
+    if (HERE / "vendor").is_dir() or (SUPPORT / "vendor").is_dir():
+        run = subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", "--quiet",
+                              "--target", str(SUPPORT / "vendor"), "gallery-dl"],
+                             capture_output=True, text=True, timeout=300)
+        failed |= run.returncode != 0
+        notes.append("gallery-dl: " + ("update failed" if run.returncode else "up to date"))
+    if not notes:
+        return result(True, "Your tools come from Homebrew. Update them with: brew upgrade yt-dlp gallery-dl")
+    if not failed:
+        SUPPORT.mkdir(parents=True, exist_ok=True)
+        (SUPPORT / "last-update").write_text(str(int(time.time())))
+    return result(not failed, "Updated. " + " ".join(notes) if not failed else "Update failed. " + " ".join(notes))
+
+
+# ---------------------------------------------------------------- entry point
+
+def main(mode, data=b""):
+    if mode == "doctor":
+        return doctor()
+    if mode == "update":
+        return update()
+    ROOT.mkdir(parents=True, exist_ok=True)
     if mode == "png":
-        key = hashlib.sha256(data).hexdigest()[:20]
-        if any(ROOT.glob("*_Image_" + key + ".png")):
-            return f"Already in {ROOT.name}"
-        with tempfile.NamedTemporaryFile(dir=ROOT, prefix=".bilde-") as f:
-            f.write(data)
-            f.flush()
-            publish(f.name, ROOT / f"{DAY}_Image_{key}.png")
-        return f"Saved image to {ROOT.name}"
-    urls = re.findall(r'https://[^\s<>"]+', data.decode())
+        return save_image(data)
+    urls = re.findall(r'https://[^\s<>"]+', data.decode(errors="replace"))
     if len(urls) != 1:
-        return "Copy one post link at a time"
-    return save(urls[0].rstrip(".,)"))
+        return result(False, "Copy one post link at a time.", reason="invalid")
+    return save_link(urls[0].rstrip(".,)"))
 
 
 if __name__ == "__main__":
-    print(main(sys.argv[1], sys.stdin.buffer.read()))
+    try:
+        out = main(sys.argv[1], sys.stdin.buffer.read() if sys.argv[1] in ("url", "png") else b"")
+    except OSError as e:
+        out = result(False, "Could not save. Check that Grabbit may use the save folder.", reason="folder")
+    print(json.dumps(out))

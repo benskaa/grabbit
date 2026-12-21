@@ -1,84 +1,73 @@
-// Run locally by Aside on the hotkey. Prints only a recognised post URL.
+// Run locally by Aside when the hotkey is pressed.
+// Prints GRABBIT:<link> for the post under the pointer, or nothing if there is none.
+//
+// The sites come from the sites/*.json files. Grabbit puts them in place of /*SITES*/[] before
+// the script runs. See docs/adding-a-site.md.
 const tab = await attachActiveBrowserTab()
-const supported = /^https:\/\/(?:(?:www|mobile|old|new|m)\.)?(?:instagram\.com|x\.com|twitter\.com|reddit\.com|youtube\.com|vimeo\.com)\//
-if (supported.test(tab.url())) {
-    const result = await tab.evaluate(() => {
-        const host = location.hostname.replace(/^(www|mobile|old|new|m)\./, "").replace(/^(?:[a-z]{2}\.)?pinterest\.[a-z.]{2,6}$/, "pinterest")
-        const pattern = {
-            "instagram.com": /^\/(?:[\w.]+\/)?(?:p|reels?|tv)\/[\w-]+\/?$/,
-            "x.com": /^\/(?:\w+|i\/web)\/status\/\d+(?:\/(?:photo|video)\/\d+)?\/?$/,
-            "twitter.com": /^\/(?:\w+|i\/web)\/status\/\d+(?:\/(?:photo|video)\/\d+)?\/?$/,
-            "youtube.com": /^\/(?:watch|shorts\/|live\/)/,
-            "vimeo.com": /^\/./,
-            "pinterest": /^\/pin\/\d+\/?$/,
-            "behance.net": /^\/gallery\/\d+(?:\/[^/]*)?\/?$/,
-            "reddit.com": /^\/(?:(?:r\/\w+\/)?comments|gallery)\/[a-z0-9]+(?:\/[^/]+)?\/?$/
-        }[host]
-        if (!pattern) return ""
-        function post(href) {
+const link = await tab.evaluate(() => {
+    const SITES = /*SITES*/[]
+
+    // <core>
+    // tests/capture.test.mjs runs everything between the core markers.
+    function resolve(SITES, location, document, pointed) {
+        const PREFIX = /^(?:www|mobile|old|new|m)\./
+        const full = (pattern, text) => new RegExp("^(?:" + pattern + ")$").test(text)
+        const expand = (template, m) => template.replace(/\$(\d)/g, (_, n) => (m[+n] || ""))
+
+        // Same rules as save.py: returns the canonical link, or "" if the site doesn't recognise it.
+        function normalize(site, href) {
             if (!href) return ""
-            const u = new URL(href, location.href)
-            return u.origin === location.origin && pattern.test(u.pathname) ? u.origin + u.pathname : ""
-        }
-        const pointed = Array.from(document.querySelectorAll(":hover")).pop()
-        if (host === "pinterest" || host === "behance.net") {
-            const link = pointed?.closest("a[href]")?.href
-            const cardSelector = host === "pinterest"
-                ? "[data-test-id='pin'], [data-test-id='pinWrapper'], [role='listitem']"
-                : "[class*='ProjectCover'], [class*='project-cover'], [class*='Project-']"
-            const card = pointed?.closest(cardSelector)
-            const anchor = host === "pinterest" ? "a[href*='/pin/']" : "a[href*='/gallery/']"
-            return post(link) || post(card?.querySelector(anchor)?.href) || post(location.href)
-        }
-        if (host === "vimeo.com") {
-            const video = href => {
-                if (!href) return ""
-                const u = new URL(href, location.href)
-                if (u.origin !== location.origin) return ""
-                const m = u.pathname.match(/^\/(?:channels\/[\w-]+\/|groups\/[\w-]+\/videos\/|album\/\d+\/video\/|ondemand\/[\w-]+\/)?(\d{6,})(\/[0-9a-f]{8,})?\/?$/)
-                return m ? u.origin + "/" + m[1] + (m[2] || "") : ""
+            let u
+            try { u = new URL(href, location.href) } catch (e) { return "" }
+            if (u.protocol !== "https:") return ""
+            const host = u.hostname.toLowerCase().replace(PREFIX, "")
+            for (const rule of site.rules) {
+                if (!full(rule.host, host)) continue
+                const m = new RegExp("^(?:" + rule.url + ")$").exec(u.pathname + (rule.query ? u.search : ""))
+                if (m) return expand(rule.canonical, m)
             }
-            const card = pointed?.closest("article, li, [data-clip-id], [class*='clip'], [class*='video_card']")
-            return video(pointed?.closest("a[href]")?.href) ||
-                   video(card?.querySelector("a[href]")?.href) ||
-                   video(location.href)
+            return ""
         }
-        if (host === "youtube.com") {
-            const video = href => {
-                if (!href) return ""
-                const u = new URL(href, location.href)
-                if (u.origin !== location.origin) return ""
-                const v = u.pathname === "/watch" ? u.searchParams.get("v") : (u.pathname.match(/^\/(?:shorts|live)\/([\w-]{11})/) || [])[1]
-                return v && /^[\w-]{11}$/.test(v) ? u.origin + "/watch?v=" + v : ""
-            }
-            const card = pointed?.closest("ytd-rich-item-renderer, ytd-video-renderer, ytd-compact-video-renderer, ytd-grid-video-renderer, ytd-playlist-video-renderer, ytd-reel-item-renderer, ytm-shorts-lockup-view-model, yt-lockup-view-model, ytm-media-item")
-            return video(pointed?.closest("a[href]")?.href) ||
-                   video(card?.querySelector("a[href*='/watch'], a[href*='/shorts/']")?.href) ||
-                   video(location.href)
-        }
-        const current = post(location.href)
+
+        const pageHost = location.hostname.toLowerCase().replace(PREFIX, "")
+        const site = SITES.find(s => s.rules.some(r => full(r.host, pageHost)))
+        if (!site) return ""
+        const capture = site.capture || {}
+        const current = normalize(site, location.href)
+        if (capture.preferCurrent && current) return current
         if (!pointed) return current
-        if (host === "instagram.com") {
-            if (current) return current
-            const direct = post(pointed.closest("a[href]")?.href)
-            if (direct) return direct
-            const article = pointed.closest("article")
-            if (!article) return ""
-            const posts = new Set(Array.from(article.querySelectorAll("a[href]"), a => post(a.href)).filter(Boolean))
-            return posts.size === 1 ? [...posts][0] : ""
+
+        // 1. A link right under the pointer.
+        const direct = normalize(site, pointed.closest("a[href]")?.href)
+        if (direct) return direct
+
+        // 2. The card (post container) under the pointer.
+        const card = (capture.cards || []).map(selector => pointed.closest(selector)).find(Boolean)
+        if (card) {
+            if (capture.cardAttribute) {
+                const fromAttribute = normalize(site, card.getAttribute(capture.cardAttribute))
+                if (fromAttribute) return fromAttribute
+            }
+            const found = new Set()
+            for (const entry of capture.links || []) {
+                const selector = typeof entry === "string" ? entry : entry.sel
+                for (const element of card.querySelectorAll(selector)) {
+                    const target = typeof entry === "string" || !entry.up ? element : element.closest(entry.up)
+                    const found1 = normalize(site, target?.href || target?.getAttribute("href"))
+                    if (found1) found.add(found1)
+                }
+                if (found.size && !capture.singleLinkInCard) return [...found][0]
+            }
+            if (found.size === 1) return [...found][0]
+            if (found.size > 1) return ""  // Several posts in one card. Don't guess.
         }
-        if (host === "reddit.com") {
-            if (current) return current
-            const card = pointed.closest("shreddit-post, [data-testid='post-container']")
-            return post(card?.getAttribute("permalink")) ||
-                   post(card?.querySelector("a[href*='/comments/']")?.href) ||
-                   post(pointed.closest("a[href]")?.href)
-        }
-        const tweet = pointed.closest("article[data-testid='tweet']")
-        if (!tweet) return current
-        const timestamp = tweet.querySelector("a[href*='/status/'] time")
-        return post(timestamp?.closest("a")?.href) ||
-               post(tweet.querySelector("a[href*='/status/'][href*='/video/'], a[href*='/status/'][href*='/photo/']")?.href)
-    })
-    if (result && supported.test(result)) console.log("STIL:" + result)
-}
+
+        // 3. The page itself.
+        return current
+    }
+    // </core>
+
+    const hovered = Array.from(document.querySelectorAll(":hover")).pop()
+    return resolve(SITES, location, document, hovered)
+})
+if (typeof link === "string" && /^https:\/\//.test(link)) console.log("GRABBIT:" + link)

@@ -1,0 +1,19 @@
+{
+  "name": "X (Twitter)",
+  "key": "X",
+  "rules": [
+    {
+      "host": "x\\.com|twitter\\.com",
+      "url": "/(\\w+|i/web)/status/(\\d+)(?:/(?:photo|video)/\\d+)?/?",
+      "id": "$2",
+      "canonical": "https://x.com/$1/status/$2"
+    }
+  ],
+  "capture": {
+    "cards": ["article[data-testid='tweet']"],
+    "links": [
+      { "sel": "a[href*='/status/'] time", "up": "a" },
+      { "sel": "a[href*='/status/'][href*='/video/'], a[href*='/status/'][href*='/photo/']" }
+    ]
+  }
+}

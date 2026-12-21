@@ -1,0 +1,70 @@
+import Carbon
+import Foundation
+
+/// A global keyboard shortcut.
+struct Shortcut: Equatable {
+    var keyCode: UInt32
+    var modifiers: UInt32  // Carbon flags: cmdKey, shiftKey, optionKey, controlKey
+    var label: String
+
+    static let standard = Shortcut(keyCode: UInt32(kVK_ANSI_S), modifiers: UInt32(controlKey | optionKey), label: "S")
+
+    var display: String {
+        var text = ""
+        if modifiers & UInt32(controlKey) != 0 { text += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { text += "⌥" }
+        if modifiers & UInt32(shiftKey) != 0 { text += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { text += "⌘" }
+        return text + label
+    }
+}
+
+/// Settings, stored in ~/Library/Application Support/Grabbit/config.json.
+/// save.py reads the same file, so keep the names in step with it.
+final class Config {
+    static let supportFolder = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Grabbit")
+    static let file = supportFolder.appendingPathComponent("config.json")
+    static let defaultFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Grabbit")
+    static let shared = Config()
+
+    var folder: URL?
+    var shortcut = Shortcut.standard
+    /// "compatible": H.264 up to 1080p, opens everywhere. "best": whatever the site offers.
+    var quality = "compatible"
+    var notifications = true
+    var setupDone = false
+
+    /// The folder to save to. Falls back to ~/Documents/Grabbit until one is chosen.
+    var saveFolder: URL { folder ?? Config.defaultFolder }
+
+    private init() {
+        guard let data = try? Data(contentsOf: Config.file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if let path = json["folder"] as? String, !path.isEmpty {
+            folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        }
+        if let s = json["shortcut"] as? [String: Any], let code = s["keyCode"] as? Int,
+           let modifiers = s["modifiers"] as? Int, let label = s["label"] as? String {
+            shortcut = Shortcut(keyCode: UInt32(code), modifiers: UInt32(modifiers), label: label)
+        }
+        quality = json["quality"] as? String ?? quality
+        notifications = json["notifications"] as? Bool ?? notifications
+        setupDone = json["setupDone"] as? Bool ?? false
+    }
+
+    func save() {
+        // Keep keys this version doesn't know about.
+        var json = (try? Data(contentsOf: Config.file))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        if let folder { json["folder"] = folder.path }
+        json["shortcut"] = ["keyCode": Int(shortcut.keyCode), "modifiers": Int(shortcut.modifiers), "label": shortcut.label]
+        json["quality"] = quality
+        json["notifications"] = notifications
+        json["setupDone"] = setupDone
+        try? FileManager.default.createDirectory(at: Config.supportFolder, withIntermediateDirectories: true)
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: Config.file)
+        }
+    }
+}

@@ -1,0 +1,79 @@
+# Adding a site
+
+Every site is one JSON file in `sites/`. No code changes needed. Grabbit reads these files in two places:
+
+- `capture.js` finds the post under the pointer (runs in the browser).
+- `save.py` recognises the link and downloads it.
+
+Both use the same rules, and `tests/urls.json` checks that they agree.
+
+You can also put a file in `~/Library/Application Support/Grabbit/sites/` to add or replace a site on your own Mac without rebuilding. A file there with the same name as a bundled one replaces it.
+
+## The file
+
+```json
+{
+  "name": "Behance",
+  "key": "Behance",
+  "download": { "methods": ["gallery", "video"] },
+  "rules": [
+    {
+      "host": "behance\\.net",
+      "url": "/gallery/(\\d+)(?:/[^/]*)?/?",
+      "id": "$1",
+      "canonical": "https://www.behance.net/gallery/$1"
+    }
+  ],
+  "capture": {
+    "cards": ["[class*='ProjectCover']"],
+    "links": ["a[href*='/gallery/']"]
+  }
+}
+```
+
+### Top level
+| Field | Meaning |
+|---|---|
+| `name` | Shown in messages, like "Saved 1 from Behance". |
+| `key` | Prefix of saved file names (`2026-12-21_Behance_123_01.jpg`). Also how Grabbit knows it already has a post. |
+| `download.methods` | Downloaders to try, in order: `gallery` (gallery-dl), `video` (yt-dlp), `direct` (plain file). Default: `gallery`, then `video`. |
+| `download.videoArgs` | Extra yt-dlp arguments, for example a `--referer`. |
+| `download.compatibleArgs` | Extra yt-dlp arguments used when Settings has "Compatible" quality. |
+
+### `rules`
+The first rule that matches wins. A link matches when `host` and `url` both match completely. The host has `www.`, `m.`, `mobile.`, `old.` and `new.` removed first. Only `https` links count.
+
+| Field | Meaning |
+|---|---|
+| `host` | Regular expression for the host name. |
+| `url` | Regular expression for the path. Groups are numbered from 1. |
+| `query` | `true` to match the path plus `?query` (YouTube needs this). |
+| `id` | The post's id, built from groups: `$1`, `$2` … `$0` is the whole matched path. |
+| `canonical` | The clean link that is downloaded and saved as the source. |
+| `videoUrl` | Optional. A different link to give yt-dlp. |
+| `key` | Optional. Overrides the file-name prefix for this rule. |
+| `method` | Optional. Use one method only, for this rule. |
+
+Use only syntax that works in both Python and JavaScript: groups, `(?:…)`, `\w`, `\d`, character classes, `|`. No named groups.
+
+### `capture` (the pointer)
+When you press the shortcut, Grabbit looks at the page you're on, in this order:
+
+1. The open page, first, if `preferCurrent` is `true` and it is a post.
+2. A link right under the pointer.
+3. The post container ("card") under the pointer. `cards` are CSS selectors for it. Inside the card, `cardAttribute` (an attribute holding the link) is tried, then each of `links`.
+4. The open page.
+
+A `links` entry is a CSS selector, or `{ "sel": "...", "up": "a" }` to take the closest `a` around the match. Set `singleLinkInCard` to `true` to save only when the card holds exactly one post link (used for Instagram).
+
+## Test it
+1. Add cases to `tests/urls.json`: links that should match (with the expected `key` and `canonical`) and links that should not (`"key": null`).
+2. If the pointer logic needs a card, add a small page to `tests/capture.test.mjs`.
+3. Run:
+
+```
+python3 -m unittest discover -s tests
+cd tests && npm install && npm test
+```
+
+Every site must have at least one case in `tests/urls.json`. The test fails otherwise.

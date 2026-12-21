@@ -1,0 +1,18 @@
+{
+  "name": "Instagram",
+  "key": "IG",
+  "rules": [
+    {
+      "host": "instagram\\.com",
+      "url": "/(?:[\\w.]+/)?(?:p|reels?|tv)/([\\w-]+)/?",
+      "id": "$1",
+      "canonical": "https://www.instagram.com/p/$1/"
+    }
+  ],
+  "capture": {
+    "preferCurrent": true,
+    "cards": ["article"],
+    "links": ["a[href]"],
+    "singleLinkInCard": true
+  }
+}

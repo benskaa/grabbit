@@ -1,0 +1,39 @@
+{
+  "name": "Reddit",
+  "key": "Reddit",
+  "download": { "methods": ["video", "gallery"] },
+  "rules": [
+    {
+      "host": "i\\.redd\\.it",
+      "url": "/(([a-zA-Z0-9_-]+)\\.(?:jpg|jpeg|webp|png|gif))",
+      "key": "RedditImg",
+      "id": "$2",
+      "canonical": "https://i.redd.it/$1",
+      "method": "direct"
+    },
+    {
+      "host": "reddit\\.com",
+      "url": "/(?:(?:r/\\w+/)?comments|gallery)/([a-z0-9]+)(?:/.*)?",
+      "id": "$1",
+      "canonical": "https://www.reddit.com/comments/$1/"
+    },
+    {
+      "host": "redd\\.it",
+      "url": "/([a-z0-9]+)/?",
+      "id": "$1",
+      "canonical": "https://www.reddit.com/comments/$1/"
+    },
+    {
+      "host": "reddit\\.com",
+      "url": "/r/\\w+/s/(\\w+)/?",
+      "id": "$1",
+      "canonical": "https://www.reddit.com$0"
+    }
+  ],
+  "capture": {
+    "preferCurrent": true,
+    "cards": ["shreddit-post", "[data-testid='post-container']"],
+    "cardAttribute": "permalink",
+    "links": ["a[href*='/comments/']"]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "YouTube",
+  "key": "YT",
+  "download": {
+    "methods": ["video"],
+    "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]
+  },
+  "rules": [
+    {
+      "host": "youtube\\.com",
+      "url": "/watch\\?(?:.*&)?v=([\\w-]{11})(?:&.*)?",
+      "query": true,
+      "id": "$1",
+      "canonical": "https://www.youtube.com/watch?v=$1"
+    },
+    {
+      "host": "youtube\\.com",
+      "url": "/(?:shorts|live)/([\\w-]{11})/?",
+      "id": "$1",
+      "canonical": "https://www.youtube.com/watch?v=$1"
+    },
+    {
+      "host": "youtu\\.be",
+      "url": "/([\\w-]{11})/?",
+      "id": "$1",
+      "canonical": "https://www.youtube.com/watch?v=$1"
+    }
+  ],
+  "capture": {
+    "cards": [
+      "ytd-rich-item-renderer", "ytd-video-renderer", "ytd-compact-video-renderer",
+      "ytd-grid-video-renderer", "ytd-playlist-video-renderer", "ytd-reel-item-renderer",
+      "ytm-shorts-lockup-view-model", "yt-lockup-view-model", "ytm-media-item"
+    ],
+    "links": ["a[href*='/watch']", "a[href*='/shorts/']"]
+  }
+}

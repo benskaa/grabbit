@@ -1,13 +1,14 @@
 # Grabbit
 
-Point at something in your browser, press **⌃⌥S**, and it downloads. A small menu-bar app for macOS.
+Point at something in your browser, press a shortcut (**⌃⌥S** by default), and it downloads. A small menu-bar app for macOS.
 
-Supported today: Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance. More to come.
+Supported today: Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
 
-If you point at a post in a feed or list, that post is saved. Otherwise the page you are on is saved. The hotkey works in Aside, the browser. "Save copied link" in the menu works without it.
+If you point at a post in a feed or list, that post is saved. Otherwise the page you are on is saved. The shortcut works in Aside, the browser. "Save copied link" in the menu works without it.
 
 ## Requirements
-- A Mac (Apple silicon) with Aside and its command-line tool at `~/.local/bin/aside`
+- A Mac with macOS 13 or later
+- Aside with its command-line tool at `~/.local/bin/aside` (only for the shortcut)
 - Homebrew, then `brew install gallery-dl yt-dlp ffmpeg`
 - Xcode command-line tools: `xcode-select --install`
 
@@ -17,21 +18,38 @@ git clone https://github.com/wiltrus/grabbit.git
 cd grabbit
 ./install.sh
 ```
-On first launch Grabbit asks where to save. Change it later from the menu ("Change save folder …"). You can also pass a folder to the installer, e.g. `./install.sh ~/Documents/Ref`. Run `install.sh` again to update. Your folder is kept. macOS may ask for folder access. Say yes.
+Grabbit opens its settings on first launch. Run `install.sh` again to update. Your settings are kept. macOS may ask for folder and notification access. Say yes.
+
+## Settings
+Menu-bar icon → **Settings …**
+- **Shortcut:** click it and press the keys you want. Grabbit tells you if another app already uses them.
+- **Save to:** the folder for everything Grabbit saves.
+- **Video quality:** *Compatible* is H.264 up to 1080p, which opens in Premiere and QuickTime. *Best available* can be VP9 or AV1 in 4K.
+- **Notifications:** one when a download finishes or fails. Click a finished one to show the file in Finder. A failed one says why, and offers to open the post.
+- **Start at login.**
+- **Download tools:** shows whether yt-dlp, gallery-dl and ffmpeg are found, and how to install what's missing. Sites change often, so Grabbit also updates the tools in the background once a week if it manages them itself.
 
 ## Use
-- **⌃⌥S** in Aside: downloads what you are pointing at.
-- Menu-bar icon: "Save copied link", "Save copied image", "Open save folder" and "Change save folder …".
+- **Shortcut** in Aside: downloads what you are pointing at.
+- Menu-bar icon: "Save copied link", "Save copied image", "Show last saved in Finder", "Open save folder", "Settings …" and "Update download tools".
 - The icon shows ↓ while downloading, ✓ when saved and ! on failure.
 
 ## Limits
-- The hotkey only works in Aside.
-- YouTube is downloaded as H.264 up to 1080p. VP9 video is converted losslessly to H.264.
-- DRM-protected and private videos cannot be downloaded.
+- The shortcut only works in Aside.
+- VP9 video is converted losslessly to H.264, so it opens in Premiere.
+- DRM-protected and private videos cannot be downloaded. A post that needs a login can't be fetched yet.
 - Only download what you have the right to use. Respect copyright.
+
+## Development
+```
+python3 -m unittest discover -s tests     # link recognition, site files, error messages
+cd tests && npm install && npm test        # the pointer logic, on small fake pages
+```
+Layout: `Sources/` is the Swift menu-bar app, `save.py` the download engine, `capture.js` reads the pointer in the browser, and `sites/` has one file per site.
 
 ## Uninstall
 ```
-launchctl bootout gui/$(id -u)/no.wiltrus.grabbit
-rm -rf ~/Applications/Grabbit.app ~/Library/LaunchAgents/no.wiltrus.grabbit.plist "$HOME/Library/Application Support/Grabbit"
+pkill -x Grabbit
+rm -rf ~/Applications/Grabbit.app "$HOME/Library/Application Support/Grabbit"
 ```
+Turn off "Start at login" in Settings first.

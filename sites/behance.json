@@ -1,0 +1,16 @@
+{
+  "name": "Behance",
+  "key": "Behance",
+  "rules": [
+    {
+      "host": "behance\\.net",
+      "url": "/gallery/(\\d+)(?:/[^/]*)?/?",
+      "id": "$1",
+      "canonical": "https://www.behance.net/gallery/$1"
+    }
+  ],
+  "capture": {
+    "cards": ["[class*='ProjectCover']", "[class*='project-cover']", "[class*='Project-']"],
+    "links": ["a[href*='/gallery/']"]
+  }
+}
