@@ -66,13 +66,28 @@ When you press the shortcut, Grabbit looks at the page you're on, in this order:
 
 A `links` entry is a CSS selector, or `{ "sel": "...", "up": "a" }` to take the closest `a` around the match. Set `singleLinkInCard` to `true` to save only when the card holds exactly one post link (used for Instagram).
 
+## Any other site
+Sites without a file still work. When no site file matches the page, or a site's rules find nothing under the pointer, `capture.js` looks for, in order:
+
+1. A link to a picture or video file (`.jpg`, `.png`, `.webp`, `.gif`, `.avif`, `.mp4`, `.mov`, `.webm`, `.m4v`).
+2. A picture: the largest candidate in its `srcset` and its `<picture>` sources, else its own link. Icons and avatars under 64 px are skipped when their size is known.
+3. A video: the file it plays. If it streams from a `blob:` link, the page instead, but only on sites without a file.
+4. A CSS background picture on the element or a few of its parents.
+5. A picture or video under a layer on top of it, or the only video in a player around the pointer.
+
+Otherwise nothing is saved. A found file gets the page added as `#grabbit-from=<page>`. Fragments never reach servers. `save.py` sends the page as the Referer, since many picture servers refuse downloads without it.
+
+`save.py` tries the site files first. Any other https link is downloaded with curl if it is a picture or video file (by its name, or else by what the server says it is) and checked with `file` afterwards. Anything else goes to yt-dlp's generic extractor. Files are named `Web_` plus 16 characters of the link's SHA-256, so the same file is only saved once.
+
+A site file is still worth writing when a site has posts: it saves the whole post (all pictures, the best video) instead of one file.
+
 ## Test it
 1. Add cases to `tests/urls.json`: links that should match (with the expected `key` and `canonical`) and links that should not (`"key": null`).
 2. If the pointer logic needs a card, add a small page to `tests/capture.test.mjs`.
 3. Run:
 
 ```
-python3 -m unittest discover -s tests
+python3 -I -m unittest discover -s tests
 cd tests && npm install && npm test
 ```
 

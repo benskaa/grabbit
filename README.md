@@ -4,9 +4,9 @@
 
 Point at something in your browser, press **⌃⌥S**, and it's saved. A small menu-bar app for macOS that keeps references from the web in one folder.
 
-Works with Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
+Works on any website: point at a picture or a video and that file is saved. Instagram, X/Twitter, Reddit, YouTube, Vimeo, Pinterest and Behance get special handling, so the whole post is saved. [Adding a site](docs/adding-a-site.md) takes one small JSON file.
 
-Point at a post in a feed and that post is saved. Otherwise the page you are on is saved. Images keep full resolution. Video is saved as H.264 MP4, so it opens in Premiere and QuickTime.
+Point at a post in a feed and that post is saved. Otherwise the page you are on is saved. On other sites, Grabbit saves the largest version of the picture under the pointer, or the video. Images keep full resolution. Video is saved as H.264 MP4, so it opens in Premiere and QuickTime.
 
 ## Install
 
@@ -46,6 +46,7 @@ Menu-bar icon → **Settings …**
 
 ## Limits
 - DRM-protected video can't be downloaded.
+- On sites without special handling, video that streams in pieces is handed to yt-dlp's generic extractor with the page. That works on many sites, not all. Pictures drawn on a canvas can't be saved.
 - Safari and other browsers without the extension save the page in front, not the post under the pointer.
 - YouTube works without extra software. For the most formats, install [Deno](https://deno.com) (`brew install deno`), which yt-dlp uses when it finds it.
 

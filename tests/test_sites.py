@@ -145,3 +145,129 @@ class Codec(unittest.TestCase):
         self.assertEqual(save.codec_from_ffmpeg(text), "vp9")
         self.assertEqual(save.codec_from_ffmpeg("  Stream #0:0[0x1](und): Video: h264 (High)"), "h264")
         self.assertEqual(save.codec_from_ffmpeg("  Stream #0:0: Audio: aac"), "")
+
+
+class Generic(unittest.TestCase):
+    """Links no site file knows: picture and video files, and pages for yt-dlp to try."""
+    IMAGE = "https://cdn.example.net/photos/a.jpg"
+    PAGE = "https://www.example.com/story?id=1"
+    FROM = IMAGE + "#grabbit-from=https%3A%2F%2Fwww.example.com%2Fstory%3Fid%3D1"
+
+    def test_split_page(self):
+        self.assertEqual(save.split_page(self.FROM), (self.IMAGE, self.PAGE))
+        self.assertEqual(save.split_page(self.IMAGE), (self.IMAGE, None))
+        self.assertEqual(save.split_page(self.IMAGE + "#grabbit-from=javascript%3Aalert(1)"), (self.IMAGE, None))
+
+    def test_parse_still_knows_only_site_files(self):
+        self.assertIsNone(save.parse(self.FROM))
+        # Known sites win, also with the page added.
+        self.assertEqual(save.parse("https://i.redd.it/abc_123.jpg#grabbit-from=https%3A%2F%2Fx.com%2F")["key"],
+                         "RedditImg_abc_123")
+
+    def test_key_and_name(self):
+        post = save.generic(self.FROM)
+        key = "Web_" + __import__("hashlib").sha256(self.IMAGE.encode()).hexdigest()[:16]
+        self.assertEqual(post["key"], key)
+        self.assertEqual(save.generic(self.IMAGE)["key"], key)  # Same file, same key.
+        self.assertEqual(post["site"]["name"], "example.com")  # The page, not the picture server.
+        self.assertEqual(save.generic(self.IMAGE)["site"]["name"], "cdn.example.net")
+        self.assertEqual(post["source"], self.PAGE)  # Where the file came from.
+        self.assertEqual(save.generic(self.IMAGE)["source"], self.IMAGE)
+        self.assertEqual(post["media"], self.IMAGE)
+        self.assertEqual(post["referer"], self.PAGE)
+
+    def test_methods(self):
+        self.assertEqual(save.generic(self.FROM)["methods"], ["file"])
+        self.assertEqual(save.generic("https://example.com/Clip.MP4")["methods"], ["file", "video"])
+        self.assertEqual(save.generic(self.PAGE)["methods"], ["video"])
+        self.assertEqual(save.generic("https://example.com/img?id=3", "image/jpeg")["methods"], ["file"])
+        self.assertEqual(save.generic("https://example.com/v?id=3", "video/mp4")["methods"], ["file", "video"])
+        self.assertEqual(save.generic(self.PAGE, "text/html")["methods"], ["video"])
+        self.assertIsNone(save.generic("http://example.com/a.jpg"))
+        self.assertIsNone(save.generic("ftp://example.com/a.jpg"))
+
+    def test_generic_post_asks_the_server(self):
+        old = save.content_type
+        asked = []
+        save.content_type = lambda url, referer=None: asked.append((url, referer)) or "image/png"
+        try:
+            self.assertEqual(save.generic_post("https://example.com/img?id=3")["methods"], ["file"])
+            self.assertEqual(save.generic_post(self.FROM)["methods"], ["file"])
+        finally:
+            save.content_type = old
+        self.assertEqual(asked, [("https://example.com/img?id=3", None)])  # Not for a .jpg.
+
+    def test_content_type(self):
+        from unittest import mock
+        answers = iter(["405 text/html", "206 image/webp; charset=binary"])
+        run = lambda cmd, **kw: mock.Mock(stdout=next(answers))
+        with mock.patch.object(save.subprocess, "run", run):
+            self.assertEqual(save.content_type(self.IMAGE), "image/webp")
+        with mock.patch.object(save.subprocess, "run", lambda cmd, **kw: mock.Mock(stdout="404 text/html")):
+            self.assertEqual(save.content_type(self.IMAGE), "")
+
+    def commands(self, url, config=None):
+        import tempfile
+        old = save.ytdlp_command
+        save.ytdlp_command = lambda: ["yt-dlp"]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                post = save.generic(url)
+                post["methods"] = ["file", "video"]
+                commands, missing = save.build_commands(post, tmp, config or {})
+        finally:
+            save.ytdlp_command = old
+        self.assertEqual(missing, [])
+        return {sub: cmd for cmd, sub in commands}
+
+    def test_commands_with_page(self):
+        commands = self.commands(self.FROM)
+        curl = commands["f"]
+        self.assertEqual(curl[0], "/usr/bin/curl")
+        self.assertIn("-fsSL", curl)
+        self.assertEqual(curl[curl.index("--max-filesize") + 1], "2G")
+        self.assertEqual(curl[curl.index("-e") + 1], self.PAGE)
+        self.assertIn("Safari", curl[curl.index("-A") + 1])
+        self.assertEqual(curl[-1], self.IMAGE)  # Without the fragment.
+        ytdlp = commands["v"]
+        self.assertEqual(ytdlp[ytdlp.index("--referer") + 1], self.PAGE)
+        self.assertIn("--playlist-items", ytdlp)
+        self.assertEqual(ytdlp[-1], self.IMAGE)
+
+    def test_commands_without_page(self):
+        commands = self.commands(self.PAGE, {"quality": "best"})
+        self.assertNotIn("-e", commands["f"])
+        self.assertNotIn("--referer", commands["v"])
+        self.assertNotIn("-S", commands["v"])
+        self.assertEqual(commands["v"][-1], self.PAGE)
+        self.assertIn("-S", self.commands(self.PAGE, {"quality": "compatible"})["v"])
+
+    def test_name_by_type(self):
+        import tempfile
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "download").write_bytes(png)
+            save.name_by_type(folder)
+            self.assertEqual([p.name for p in folder.iterdir()], ["download.png"])
+            (folder / "download.png").unlink()
+            (folder / "download").write_text("<!doctype html><html><body>Forbidden</body></html>")
+            save.name_by_type(folder)
+            self.assertEqual(list(folder.iterdir()), [])
+
+    def test_failure_reasons(self):
+        self.assertEqual(save.explain(["curl: (63) Maximum file size exceeded"], [])[0], "toolarge")
+        self.assertEqual(save.explain(["ERROR: Unsupported URL: https://example.com/"], [])[0], "unsupported")
+
+    def test_copied_media_link_is_accepted(self):
+        import tempfile
+        old_download, old_root = save.download, save.ROOT
+        save.download = lambda post: save.result(True, post["key"])
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                save.ROOT = Path(tmp)
+                answer = save.main("url", ("Look: " + self.IMAGE + ".").encode())
+        finally:
+            save.download, save.ROOT = old_download, old_root
+        self.assertTrue(answer["ok"])
+        self.assertTrue(answer["message"].startswith("Web_"))
