@@ -157,7 +157,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
         body.addArrangedSubview(symbol("safari"))
         body.addArrangedSubview(title("Connect your browser"))
         body.addArrangedSubview(text(
-            "Chrome, Arc, Brave, Edge and Vivaldi need a small extension so Grabbit can see " +
+            "Chrome, Arc, Brave, Edge, Vivaldi and Firefox need a small extension so Grabbit can see " +
             "what's under the pointer. It takes a minute. Safari works without it, " +
             "but then Grabbit saves the page in front instead of what you point at."))
         body.addArrangedSubview(NSButton(title: "Show me how …", target: self, action: #selector(setupBrowser)))
