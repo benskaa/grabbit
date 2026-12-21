@@ -121,6 +121,8 @@ if (( DMG )); then
     ln -s /Applications "$stage/Applications"
     cp scripts/dmg-readme.txt "$stage/How to open Grabbit.txt"
     hdiutil create -quiet -volname "Grabbit $VERSION" -srcfolder "$stage" -fs HFS+ -format ULFO "$dmg"
+    # Remove the staging copy, so macOS doesn't take it for the real app (and its icon) later.
+    rm -rf "$stage"
     [[ $IDENTITY != - ]] && codesign --force --sign "$IDENTITY" --timestamp "$dmg"
     echo "▸ Built $dmg ($(du -sh "$dmg" | cut -f1))"
 fi

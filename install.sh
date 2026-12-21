@@ -39,7 +39,9 @@ pkill -x Grabbit 2>/dev/null || true
 rm -rf "$app"
 ditto build/Grabbit.app "$app"
 # Tell macOS about the new copy, so notifications and Finder show the rabbit, not a blank icon.
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+"$lsregister" -u "$PWD/build/Grabbit.app" 2>/dev/null || true
+"$lsregister" -f "$app" 2>/dev/null || true
 
 # Older installs started Grabbit with a LaunchAgent. Grabbit now has "Start at login" in its settings.
 domain="gui/$(id -u)"
