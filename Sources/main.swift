@@ -191,7 +191,7 @@ class Actions: NSObject {
         // Read the pointer right away, even while the previous download is running.
         DispatchQueue.global(qos: .userInitiated).async {
             let cli = Process(), output = Pipe()
-            cli.executableURL = self.asideURL
+            cli.executableURL = asideCLI
             cli.arguments = ["repl", "--host", "local", "--agent", "other", "--title", "Grabbit", "--file", script.path]
             cli.standardOutput = output
             cli.standardError = FileHandle.nullDevice
@@ -224,7 +224,6 @@ class Actions: NSObject {
             }
         }
     }
-    var asideURL: URL { asideCLI }
 
     /// Chrome, Arc, Brave, Edge and others through the extension. Safari gives the page in front.
     func captureFromBrowser(_ bundleID: String) {

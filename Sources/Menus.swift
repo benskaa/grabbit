@@ -54,7 +54,6 @@ enum Menus {
         let list = (folders.contains(where: { same($0, current) }) ? folders : [current] + folders)
             .filter { same($0, current) || FileManager.default.fileExists(atPath: $0.path) }
         let names = list.map { $0.lastPathComponent }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
         for (index, folder) in list.enumerated() {
             // Two folders with the same name get their parent folder after it.
             var title = names[index]
@@ -71,7 +70,7 @@ enum Menus {
             item.target = target
             item.representedObject = folder
             item.state = same(folder, current) ? .on : .off
-            item.toolTip = folder.path.replacingOccurrences(of: home, with: "~", options: .anchored)
+            item.toolTip = (folder.path as NSString).abbreviatingWithTildeInPath
             let exists = FileManager.default.fileExists(atPath: folder.path)
             let icon = (exists ? NSWorkspace.shared.icon(forFile: folder.path) : NSImage(named: NSImage.folderName)?.copy() as? NSImage)
                 ?? NSImage()
