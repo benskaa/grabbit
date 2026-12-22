@@ -45,7 +45,7 @@
     },
     {
       "host": "facebook\\.com",
-      "url": "/([\\w.-]+)/posts/(pfbid\\w+|\\d+)/?",
+      "url": "/([\\w.-]+)/posts/(?:[\\w.%-]+/)?(pfbid\\w+|\\d+)/?",
       "id": "$2",
       "canonical": "https://www.facebook.com/$1/posts/$2"
     },
