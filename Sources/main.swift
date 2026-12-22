@@ -190,21 +190,29 @@ class Actions: NSObject {
         show("Looking in Aside…", .busy(nil))
         // Read the pointer right away, even while the previous download is running.
         DispatchQueue.global(qos: .userInitiated).async {
-            let cli = Process(), output = Pipe()
+            // A file, not a pipe: a process the tool leaves behind would keep a pipe open, and the
+            // shortcut busy.
+            let cli = Process(), files = FileManager.default
+            let answer = files.temporaryDirectory.appendingPathComponent("grabbit-aside-\(UUID().uuidString)")
+            files.createFile(atPath: answer.path, contents: nil)
+            defer { try? files.removeItem(at: answer) }
             cli.executableURL = asideCLI
             cli.arguments = ["repl", "--host", "local", "--agent", "other", "--title", "Grabbit", "--file", script.path]
-            cli.standardOutput = output
             cli.standardError = FileHandle.nullDevice
             cli.standardInput = FileHandle.nullDevice
             var url: String?
             var failed = true
             do {
+                cli.standardOutput = try FileHandle(forWritingTo: answer)
                 try cli.run()
                 DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
                     if cli.isRunning { cli.terminate() }
                 }
-                let bytes = output.fileHandleForReading.readDataToEndOfFile()
+                DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+                    if cli.isRunning { kill(cli.processIdentifier, SIGKILL) }
+                }
                 cli.waitUntilExit()
+                let bytes = try Data(contentsOf: answer)
                 failed = cli.terminationStatus != 0
                 if !failed, let line = String(decoding: bytes, as: UTF8.self)
                     .split(whereSeparator: { $0.isNewline }).first(where: { $0.hasPrefix("GRABBIT:https://") }) {
