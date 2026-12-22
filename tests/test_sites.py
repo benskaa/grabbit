@@ -124,6 +124,17 @@ class Cookies(unittest.TestCase):
         text = "[instagram][error] HttpError: '401 Unauthorized' for 'https://www.instagram.com/api/v1/media/1/info/'"
         self.assertEqual(save.explain([text], [])[0], "login")
 
+    def test_a_post_without_media_is_not_a_missing_post(self):
+        # A tweet with only text, whose card links to a page that is gone: gallery-dl found the tweet.
+        card = ["[twitter][info] No results for https://x.com/NatGeo/status/1",
+                "ERROR: [generic] 2i7sJmZ: Unable to download webpage: HTTP Error 404: Not Found"]
+        self.assertEqual(save.explain(card, [])[0], "nomedia")
+        # A tweet that is gone says so itself, and yt-dlp's "No video could be found" must not hide it.
+        gone = ["[twitter][error] 'Unavailable'", "ERROR: [twitter] 1: No video could be found in this tweet"]
+        self.assertEqual(save.explain(gone, [])[0], "missing")
+        # A login problem stays a login problem.
+        self.assertEqual(save.explain(["No results for https://x.com/a", "HttpError: '401 Unauthorized'"], [])[0], "login")
+
     def test_letters_in_a_video_id_are_not_drm(self):
         text = "ERROR: [youtube] a1DrmXyz_90: Video unavailable"
         self.assertEqual(save.explain([text], [])[0], "missing")
@@ -643,6 +654,26 @@ class MoreSites(unittest.TestCase):
                                               plain.replace("/medium/", "/large/")])
         # Covers are cropped thumbnails of their own, with no larger sizes.
         self.assertEqual(save.larger("https://cdnb.artstation.com/p/assets/covers/images/105/024/095/small_square/x.jpg"), [])
+
+    def test_larger_wikimedia(self):
+        name = "Earthrise_-_Apollo_8_%289460163430%29.jpg"
+        original = "https://upload.wikimedia.org/wikipedia/commons/3/30/" + name
+        for host in ("upload.wikimedia.org", "thumb.wikimedia.org"):
+            self.assertEqual(save.larger(f"https://{host}/wikipedia/commons/thumb/3/30/{name}/960px-{name}?utm_source=x"),
+                             [original])
+        self.assertEqual(save.larger(f"https://upload.wikimedia.org/wikipedia/en/thumb/a/a8/X.png/250px-X.png"),
+                         ["https://upload.wikimedia.org/wikipedia/en/a/a8/X.png"])
+        self.assertEqual(save.larger(original), [])
+        # A thumbnail of something else, like a page of a PDF, has no original to name.
+        self.assertEqual(save.larger("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/X.pdf/page1-220px-X.pdf.jpg"), [])
+
+    def test_larger_wordpress(self):
+        base = "https://www.nasa.gov/wp-content/uploads/2026/12/hrk01034"
+        self.assertEqual(save.larger(base + ".jpg?resize=2000,1334"), [base + ".jpg"])
+        self.assertEqual(save.larger(base + "-1024x683.jpg"), [base + ".jpg"])
+        self.assertEqual(save.larger(base + "-1024x683.webp?ssl=1"), [base + ".webp"])
+        self.assertEqual(save.larger(base + ".jpg"), [])
+        self.assertEqual(save.larger("https://example.com/images/photo-1024x683.jpg"), [])
 
     def test_larger_dribbble(self):
         self.assertEqual(save.larger("https://cdn.dribbble.com/userupload/50019095/file/60e39aac.png?crop=0x0-1600x1200&resize=400x300"),

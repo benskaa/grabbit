@@ -265,6 +265,9 @@ ARTSTATION_SIZES = ["micro_square", "smaller_square", "small_square", "small", "
 def larger(link):
     """Bigger versions of a picture link that image hosts are known to keep, best first.
     Pinterest serves thumbnails like /474x/…; the same path under /originals/ is the full picture.
+    Wikimedia's thumbnails (…/thumb/a/ab/Name.jpg/960px-Name.jpg) are made from /a/ab/Name.jpg.
+    WordPress keeps the upload as /wp-content/uploads/…/name.jpg, and makes name-300x200.jpg or
+    name.jpg?resize=300,200 from it.
     ArtStation has the same picture under /large/, /4k/ and /8k/. Dribbble makes its thumbnails
     with ?resize=…; without the query it sends the uploaded file."""
     u = urlsplit(link)
@@ -280,6 +283,14 @@ def larger(link):
             query = "?" + u.query if u.query else ""
             return [f"https://{host}{m[1]}{size}{m[3]}{query}" for size in reversed(bigger)
                     if size in ("large", "4k", "8k")]
+    if host in ("upload.wikimedia.org", "thumb.wikimedia.org"):
+        m = re.fullmatch(r"(/[^/]+/[^/]+)/thumb(/[0-9a-f]/[0-9a-f]{2}/([^/]+))/\d+px-\3", u.path)
+        if m:
+            return [f"https://upload.wikimedia.org{m[1]}{m[2]}"]
+    if "/wp-content/uploads/" in u.path:
+        path = re.sub(r"-\d+x\d+(\.\w+)$", r"\1", u.path)
+        if path != u.path or u.query:
+            return [f"https://{u.netloc}{path}"]
     if host == "cdn.dribbble.com" and u.path.startswith(("/userupload/", "/users/")):
         path = re.sub(r"_(?:teaser|1x|still_2x)(\.\w+)$", r"\1", u.path)
         if u.query or path != u.path:
@@ -489,6 +500,12 @@ def account_from(tmp, sub=None):
     return None
 
 
+def account_in_link(url):
+    """The account in a link like threads.com/@natgeo/post/abc. A page reader gets no metadata."""
+    m = re.search(r"/@([\w.]+)/", urlsplit(url).path)
+    return m[1] if m else None
+
+
 # ---------------------------------------------------------------- file names
 
 # How saved files are named. config.json "naming". The post's key is always followed by its number,
@@ -610,6 +627,9 @@ FAILURES = [
      "This post needs a login. In Grabbit's settings, pick the browser you're logged in with."),
     ("private", r"private|members only|only available to|not available in your",
      "This post is private or not available to you."),
+    # gallery-dl found the post but nothing in it to save. Before "missing": the video tool then follows
+    # a link in the post, like a tweet's card, and reports that page's 404.
+    ("nomedia", r"No results for", "This post has no pictures or videos to save."),
     ("missing", r"\b404\b|not found|no longer available|has been removed|does not exist|deleted|unavailable",
      "The post is gone or unavailable."),
     ("ratelimit", r"\b429\b|rate.?limit|too many requests",
@@ -620,6 +640,10 @@ FAILURES = [
     ("toolarge", r"Maximum file size exceeded", "The file is larger than 2 GB."),
     ("unsupported", r"Unsupported URL", "Found nothing to save here. Point at a picture or a video."),
 ]
+
+
+# Failures that a second try won't fix.
+PERMANENT = ("drm", "login", "private", "missing")
 
 
 def explain(errors, missing_tools):
@@ -1123,6 +1147,14 @@ def build_commands(post, tmp, config):
     return commands, missing
 
 
+def flaky(sub, err):
+    """Failures that often go away on the next try. Facebook answers now and then with a page
+    gallery-dl can't read, and crashes on. Vimeo's player page answers 401 for about a third of
+    the requests, also for public videos."""
+    return (sub == "g" and "An unexpected error occurred" in err) or \
+           (sub == "v" and "Unable to download webpage: HTTP Error 401" in err)
+
+
 def download(post):
     key, source, name = post["key"], post["source"], post["site"]["name"]
     about = {"page": source, "site": name}
@@ -1140,11 +1172,9 @@ def download(post):
         deadline = time.monotonic() + (YOUTUBE_START_SECONDS if youtube else IDLE_SECONDS)
         for cmd, sub in commands:
             try:
-                # Facebook answers now and then with a page gallery-dl can't read, and crashes on. The next
-                # answer is usually fine.
                 for _ in range(3):
                     code, deadline, err = run_download(with_extras(cmd, sub), tmp, deadline)
-                    if sub != "g" or "An unexpected error occurred" not in err or any((Path(tmp) / sub).glob("*")):
+                    if not (code and flaky(sub, err) and not any((Path(tmp) / sub).glob("*"))):
                         break
                 errors.append(err)
                 # gallery-dl exits non-zero when one file of many fails. Keep what arrived.
@@ -1163,18 +1193,21 @@ def download(post):
                 name_by_type(Path(tmp) / sub)
                 if picture:
                     # The link led to a page about the picture. Fetch the picture that page names.
-                    try:
-                        code, deadline, err = run_download(file_command(picture, cmd[-1], found), tmp, deadline)
-                        errors.append(err)
-                        name_by_type(Path(tmp) / sub)
-                    except (subprocess.TimeoutExpired, OSError):
-                        pass
+                    for link in larger(picture) + [picture]:
+                        try:
+                            code, deadline, err = run_download(file_command(link, cmd[-1], found), tmp, deadline)
+                            errors.append(err)
+                            name_by_type(Path(tmp) / sub)
+                        except (subprocess.TimeoutExpired, OSError):
+                            break
+                        if not code:
+                            break
             files = sorted(p for p in (Path(tmp) / sub).glob("*") if p.is_file()
                            and p.suffix.lower() in MEDIA and p.stat().st_size > 0)
             if sub == "img" and files and not mime_type(files[0]).startswith("image/"):
                 continue
             if files:
-                account = account_from(tmp, sub)
+                account = account_from(tmp, sub) or (account_in_link(source) if sub == "p" else None)
                 # Files that are here from last time, when only part of the post came through.
                 prints = {p: fingerprint(p) for p in files}
                 files = [p for p in files if prints[p] not in notes.values()]
@@ -1220,8 +1253,10 @@ def download(post):
                 if partial:
                     count = f"{total} of {expected}" if expected else str(total)
                     missed = "" if expected else " Some files didn't come through."
-                    return result(True, f"Saved {count} from {name} to {folder_name()}.{missed} "
-                                        "Grab it again to try the rest.",
+                    # A video that is private or gone stays missing, so say so instead of asking for a retry.
+                    retry = ("The rest is private, gone or needs a login, so grabbing it again won't help."
+                             if explain(errors, missing)[0] in PERMANENT else "Grab it again to try the rest.")
+                    return result(True, f"Saved {count} from {name} to {folder_name()}.{missed} {retry}",
                                   existing + saved, reason="partial", account=account, **about)
                 kept = ". A video couldn't be converted, so you got the original." if original else ""
                 return result(True, f"Saved {total} from {name} to {folder_name()}{kept}", existing + saved,
