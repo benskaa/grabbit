@@ -40,6 +40,29 @@ enum BrowserBridge {
                                      urlScript: chromium),
         "com.microsoft.edgemac": Browser(name: "Edge", family: .chromium, profile: "Microsoft Edge", urlScript: chromium),
         "com.vivaldi.Vivaldi": Browser(name: "Vivaldi", family: .chromium, profile: "Vivaldi", urlScript: chromium),
+        // More Chromium browsers, and the beta and developer editions of the ones above. A wrong folder
+        // name only means no host file is written for it, and a wrong id means the browser isn't found.
+        "com.google.Chrome.dev": Browser(name: "Chrome Dev", family: .chromium, profile: "Google/Chrome Dev",
+                                         urlScript: chromium),
+        "com.brave.Browser.beta": Browser(name: "Brave Beta", family: .chromium,
+                                          profile: "BraveSoftware/Brave-Browser-Beta", urlScript: chromium),
+        "com.brave.Browser.nightly": Browser(name: "Brave Nightly", family: .chromium,
+                                             profile: "BraveSoftware/Brave-Browser-Nightly", urlScript: chromium),
+        "com.microsoft.edgemac.Beta": Browser(name: "Edge Beta", family: .chromium, profile: "Microsoft Edge Beta",
+                                              urlScript: chromium),
+        "com.microsoft.edgemac.Dev": Browser(name: "Edge Dev", family: .chromium, profile: "Microsoft Edge Dev",
+                                             urlScript: chromium),
+        "com.operasoftware.Opera": Browser(name: "Opera", family: .chromium, profile: "com.operasoftware.Opera",
+                                           urlScript: chromium),
+        "com.operasoftware.OperaGX": Browser(name: "Opera GX", family: .chromium, profile: "com.operasoftware.OperaGX",
+                                             urlScript: chromium),
+        "company.thebrowser.dia": Browser(name: "Dia", family: .chromium, profile: "Dia/User Data", urlScript: chromium),
+        "ai.perplexity.comet": Browser(name: "Comet", family: .chromium, profile: "Comet", urlScript: chromium),
+        "at.studio.AsideBrowser": Browser(name: "Aside", family: .chromium, profile: "Aside", urlScript: chromium),
+        "com.naver.Whale": Browser(name: "Whale", family: .chromium, profile: "Naver/Whale", urlScript: chromium),
+        "org.chromium.Thorium": Browser(name: "Thorium", family: .chromium, profile: "Thorium", urlScript: chromium),
+        "ru.yandex.desktop.yandex-browser": Browser(name: "Yandex Browser", family: .chromium, profile: "YandexBrowser",
+                                                    urlScript: chromium),
         // All Firefox editions share ~/Library/Application Support/Firefox and Mozilla's host folder.
         "org.mozilla.firefox": Browser(name: "Firefox", family: .firefox, profile: nil, urlScript: nil),
         "org.mozilla.firefoxdeveloperedition": Browser(name: "Firefox Developer Edition", family: .firefox,
@@ -204,10 +227,22 @@ enum BrowserBridge {
         }
     }
 
+    /// The Mac's default browser, from the app that opens web links.
+    static var defaultBrowser: String? {
+        NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!).flatMap { Bundle(url: $0)?.bundleIdentifier }
+    }
+
+    /// The browser setup starts with: the one in front, or the default one.
+    private static var setupFront: String?
+
     /// Walks the user through loading the extension, in the browser in front if it's one that can.
     static func showSetup() {
         // Clicking the menu-bar icon leaves the browser in front. From Settings, Grabbit is.
-        let front = browser(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)?.family
+        // The browser in front if it's one that needs the extension, else the Mac's default browser.
+        // Safari needs nothing, so it never counts here.
+        setupFront = [NSWorkspace.shared.frontmostApplication?.bundleIdentifier, defaultBrowser]
+            .compactMap { $0 }.first { browser($0).map { $0.family != .safari } ?? false }
+        let front = browser(setupFront)?.family
         copyExtension()
         installHosts()
         NSApp.activate(ignoringOtherApps: true)
@@ -239,31 +274,20 @@ enum BrowserBridge {
         }
     }
 
+    /// A small window that stays in front, with the steps and a live "connected" check. See ExtensionGuide.
     private static func showChromiumSetup() {
-        let alert = NSAlert()
         guard exists(extensionFolder.appendingPathComponent("manifest.json")), exists(hostExecutable) else {
+            let alert = NSAlert()
             alert.messageText = Runtime.reinstall
             alert.runModal()
             return
         }
-        alert.messageText = "Add Grabbit to your browser"
-        alert.informativeText = """
-            For Chrome, Arc, Brave, Edge or Vivaldi.
-
-            1. Click Continue to copy the address and show the Browser Extension folder in Finder.
-            2. Paste the address into your browser’s address bar and press Return.
-            3. Turn on Developer mode and click Load unpacked.
-            4. Drag the highlighted folder from Finder into the file picker and click Select.
-            5. Quit and reopen your browser. Point at a post and press \(Config.shared.shortcut.display).
-
-            You can also skip setup and use Save from Clipboard.
-            """
-        alert.addButton(withTitle: "Continue")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("chrome://extensions", forType: .string)
-        NSWorkspace.shared.activateFileViewerSelecting([extensionFolder])
+        let choices = browsers
+            .filter { $0.value.family == .chromium && NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.key) != nil }
+            .map { ExtensionGuide.Choice(id: $0.key, name: $0.value.name) }
+            .sorted { $0.name < $1.name }
+        guard !choices.isEmpty else { return }
+        ExtensionGuide.show(choices, preferring: setupFront, folder: extensionFolder)
     }
 
     private static func showFirefoxSetup() {

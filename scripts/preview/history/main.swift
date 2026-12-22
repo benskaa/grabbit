@@ -280,6 +280,19 @@ check(welcome.steps == [.hello, .folder, .grab], "three steps when Safari is the
 welcome.window?.close()
 wait(0.2)
 
+// The guide for adding the extension to a Chromium browser: waiting, then connected. The browsers are made up.
+do {
+    let guide = ExtensionGuide.show([.init(id: "com.google.Chrome", name: "Chrome"),
+                                     .init(id: "company.thebrowser.Browser", name: "Arc")],
+                                    preferring: "com.google.Chrome", folder: URL(fileURLWithPath: "assets"))
+    snap(guide.window, "extension-guide-1-waiting")
+    guide.connected(true)
+    snap(guide.window, "extension-guide-2-connected")
+    check(guide.window.level == .floating && guide.isConnected, "the extension guide stays above the browser and shows the connection")
+    guide.window.close()
+    wait(0.2)
+}
+
 // The menu-bar icon: every state on light, dark and coloured menu bars, then each frame of the
 // movement. Four times as large as on screen, with the real size (@2x) at the end of each row.
 do {
