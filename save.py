@@ -1194,7 +1194,9 @@ def download(post):
                 continue
             if sub == "f":
                 found = Path(tmp) / sub / "download"
-                picture = found.exists() and mime_type(found) not in EXTENSIONS and page_picture(found, cmd[-1])
+                # Only the requested page can identify the picture. A guessed URL may lead to a site's error page.
+                picture = (cmd[-1] == post.get("media") and found.exists()
+                           and mime_type(found) not in EXTENSIONS and page_picture(found, cmd[-1]))
                 name_by_type(Path(tmp) / sub)
                 if picture:
                     # The link led to a page about the picture. Fetch the picture that page names.
@@ -1202,10 +1204,13 @@ def download(post):
                         try:
                             code, deadline, err = run_download(file_command(link, cmd[-1], found), tmp, deadline)
                             errors.append(err)
-                            name_by_type(Path(tmp) / sub)
+                            if code:
+                                found.unlink(missing_ok=True)
+                                continue
+                            name_by_type(found.parent)
                         except (subprocess.TimeoutExpired, OSError):
                             break
-                        if not code:
+                        if any(found.parent.glob("*")):
                             break
             files = sorted(p for p in (Path(tmp) / sub).glob("*") if p.is_file()
                            and p.suffix.lower() in MEDIA and p.stat().st_size > 0)
