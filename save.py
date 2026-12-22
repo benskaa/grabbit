@@ -1402,8 +1402,9 @@ def trim(url):
     return url
 
 
-class Stopped(Exception):
-    """The app stopped this run (SIGTERM), because it took too long."""
+class Stopped(BaseException):
+    """The app stopped this run (SIGTERM): Cancel, or it took too long. Not an Exception, so nothing
+    that carries on after an error (reading cookies, yt-dlp's own code) carries on after this."""
 
 
 def stop(signum, frame):
