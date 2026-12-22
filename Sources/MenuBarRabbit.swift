@@ -2,7 +2,7 @@ import AppKit
 
 /// The rabbit in the menu bar. What Grabbit is doing shows on a small badge in the icon's own
 /// corner, so the icon never changes width and nothing next to it moves. When something is saved,
-/// the rabbit ducks and pops up with a check mark. A timer runs only during that quarter of a second.
+/// the rabbit ducks and pops up with a check mark. A timer runs only then and while the wheel turns.
 final class MenuBarRabbit {
     enum Mark: Equatable {
         case none
@@ -21,6 +21,9 @@ final class MenuBarRabbit {
     private let rabbit: NSImage
     private(set) var mark = Mark.none
     private var timer: Timer?
+    /// How much of the wheel is filled. It starts on its own, before the first percentage is known,
+    /// and never goes back during a download.
+    private(set) var wheel = 0.0
 
     init(button: NSStatusBarButton?, rabbit: NSImage) {
         self.button = button
@@ -34,6 +37,8 @@ final class MenuBarRabbit {
         self.mark = mark
         timer?.invalidate()
         timer = nil
+        if case .busy(let share) = mark { turn(to: share); return }
+        wheel = 0
         guard mark == .saved || mark == .failed, !Motion.reduced else { draw(); return }
         let start = CACurrentMediaTime()
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] timer in
@@ -47,8 +52,29 @@ final class MenuBarRabbit {
         draw(0)
     }
 
+    /// Fills the wheel smoothly to the share that is done, or slowly to a quarter when it isn't known.
+    private func turn(to share: Double?) {
+        let target = max(share ?? 0.25, wheel), seconds = share == nil ? 5.0 : 0.25
+        let start = wheel, began = CACurrentMediaTime()
+        var drawn = start
+        draw()
+        guard target > start else { return }
+        let timer = Timer(timeInterval: share == nil ? 1 / 10 : 1 / 30, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            let passed = CACurrentMediaTime() - began
+            let done = passed > seconds * 5
+            self.wheel = done ? target : start + (target - start) * (1 - exp(-passed / seconds))
+            if done { timer.invalidate() }
+            if done || self.wheel - drawn > 0.005 { drawn = self.wheel; self.draw() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
     private func draw(_ progress: Double = 1) {
-        button?.image = MenuBarRabbit.image(rabbit, mark, progress: progress)
+        var shown = mark
+        if case .busy = mark { shown = .busy(wheel) }
+        button?.image = MenuBarRabbit.image(rabbit, shown, progress: progress)
     }
 
     /// One frame. progress runs from 0 to 1 through the movement.
@@ -108,14 +134,16 @@ final class MenuBarRabbit {
         case .failed:
             NSBezierPath(roundedRect: NSRect(x: -0.75, y: -0.6, width: 1.5, height: 3.6), xRadius: 0.75, yRadius: 0.75).fill()
             NSBezierPath(ovalIn: NSRect(x: -0.8, y: -3, width: 1.6, height: 1.6)).fill()
-        case .busy(let share?):
+        case .busy(let share):
+            let share = share ?? 0
+            NSColor.white.withAlphaComponent(0.3).setFill()
+            disc(3.3).fill()
+            NSColor.white.setFill()
             let pie = NSBezierPath()
             pie.move(to: .zero)
             pie.appendArc(withCenter: .zero, radius: 3.3, startAngle: 90,
                           endAngle: 90 - 360 * CGFloat(min(max(share, 0.04), 0.9999)), clockwise: true)
             pie.fill()
-        case .busy(nil):
-            for x in [-2.4, 0, 2.4] { NSBezierPath(ovalIn: NSRect(x: x - 0.75, y: -0.75, width: 1.5, height: 1.5)).fill() }
         case .note(let symbol):
             let text = NSAttributedString(string: symbol, attributes: [
                 .font: NSFont.systemFont(ofSize: 8, weight: .bold), .foregroundColor: NSColor.white])

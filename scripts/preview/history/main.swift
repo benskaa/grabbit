@@ -286,7 +286,7 @@ do {
     let icon = NSImage(contentsOfFile: "assets/menubar@2x.png")!
     icon.size = NSSize(width: 17, height: 20)
     typealias Frame = (mark: MenuBarRabbit.Mark, progress: Double)
-    let states: [Frame] = [(.none, 1), (.busy(nil), 1), (.busy(0.42), 1), (.busy(0.9), 1), (.saved, 1), (.failed, 1), (.note("→"), 1), (.note("×"), 1)]
+    let states: [Frame] = [(.none, 1), (.busy(0.08), 1), (.busy(0.42), 1), (.busy(0.9), 1), (.saved, 1), (.failed, 1), (.note("→"), 1), (.note("×"), 1)]
     let moves = { (mark: MenuBarRabbit.Mark) -> [Frame] in (0...7).map { (mark, Double($0) / 7) } }
     let bars: [NSColor] = [NSColor(white: 0.93, alpha: 1), NSColor(white: 0.13, alpha: 1), NSColor(srgbRed: 0.36, green: 0.5, blue: 0.72, alpha: 1)]
     func strip(_ rows: [(NSColor, [Frame])], _ name: String) {
@@ -317,6 +317,20 @@ do {
     strip([(bars[0], moves(.saved)), (bars[1], moves(.saved)), (bars[0], moves(.failed))], "menubar-movement.png")
     check(Set((states + moves(.saved)).map { MenuBarRabbit.image(icon, $0.mark, progress: $0.progress).size.width }) == [MenuBarRabbit.size.width],
           "the menu-bar icon has the same width in every state")
+
+    func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+    let rabbit = MenuBarRabbit(button: nil, rabbit: icon)
+    rabbit.show(.busy(nil)); wait(1)
+    let early = rabbit.wheel
+    rabbit.show(.busy(0.01)); wait(0.3)
+    let held = rabbit.wheel
+    rabbit.show(.busy(0.6)); wait(1.5)
+    let far = rabbit.wheel
+    rabbit.show(.busy(nil)); wait(0.3)  // Converting.
+    check(early > 0.02 && early < 0.25 && held == early && abs(far - 0.6) < 0.01 && rabbit.wheel == far,
+          "the wheel turns before the first percentage and never goes back")
+    rabbit.show(.saved)
+    check(rabbit.wheel == 0, "the next download starts a new wheel")
 }
 
 // The menus, as text.

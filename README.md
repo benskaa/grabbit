@@ -38,7 +38,7 @@ Pictures keep full resolution. Video is saved as H.264 MP4, so it opens in Premi
 
 <p align="center"><picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/menubar-dark.png">
-<img src="docs/images/menubar-light.png" width="548" alt="The menu-bar rabbit: idle, looking, downloading, saved, failed and other states">
+<img src="docs/images/menubar-light.png" width="548" alt="The menu-bar rabbit: idle, starting, downloading, saved, failed and other states">
 </picture></p>
 
 A badge on the rabbit fills up while a video downloads, and turns into a check mark when it's saved. **Cancel Download** in the menu stops it.
