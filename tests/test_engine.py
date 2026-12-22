@@ -198,6 +198,13 @@ class Progress(unittest.TestCase):
             with self.assertRaises(save.Stopped):
                 save.cookie_args({"cookiesFrom": "aside"}, "https://example.com/")
 
+    def test_old_files_do_not_extend_a_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "previous-page.html").write_text("old")
+            deadline = time.monotonic() + 3
+            _, end, _ = save.run_download(["/usr/bin/true"], tmp, deadline)
+            self.assertEqual(end, deadline)
+
     def test_quiet_downloader_still_times_out(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "IDLE_SECONDS", 0.5), \
                 mock.patch.object(save, "tell", lambda *a: None):
@@ -433,31 +440,48 @@ class PicturePages(unittest.TestCase):
     THUMB = "https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/X.jpg/960px-X.jpg"
     ORIGINAL = "https://upload.wikimedia.org/wikipedia/commons/3/30/X.jpg"
 
-    def save(self, original_exists):
+    def save(self, original, direct=False):
         asked = []
+        page = "https://commons.wikimedia.org/wiki/File:X.jpg"
 
-        def get(link, referer, target):
-            asked.append(link)
-            works = link == self.THUMB or original_exists
-            return ["/bin/sh", "-c", f"printf img > {target}.jpg" if works else "exit 22"]
+        def run(cmd, tmp, deadline):
+            link = cmd[-1]
+            if link != page:
+                asked.append(link)
+            body = {page: "html", self.THUMB: "thumb", self.ORIGINAL: original}[link]
+            if body != "missing":
+                Path(cmd[cmd.index("-o") + 1]).write_text(body)
+            return (18 if body in ("missing", "partial") else 0), deadline, ""
 
-        page = [(["/bin/sh", "-c", "mkdir -p f; printf '<html>' > f/download"], "f")]
+        def kind(path):
+            return "text/html" if path.read_text() == "html" else "image/jpeg"
+
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
-                mock.patch.object(save, "build_commands", return_value=(page, [])), \
-                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
-                mock.patch.object(save, "mime_type", return_value="text/html"), \
-                mock.patch.object(save, "page_picture", return_value=self.THUMB), \
-                mock.patch.object(save, "file_command", get), mock.patch.object(save, "name_by_type"):
-            answer = save.download(save.generic("https://commons.wikimedia.org/wiki/File:X.jpg"))
+                mock.patch.object(save, "run_download", run), mock.patch.object(save, "mime_type", kind), \
+                mock.patch.object(save, "page_picture", return_value=self.THUMB) as preview:
+            answer = save.download(save.generic(self.THUMB if direct else page))
+            if direct:
+                preview.assert_not_called()
+            self.assertTrue(answer["ok"])
+            self.assertEqual(Path(answer["files"][0]).read_text(), "original" if original == "original" else "thumb")
         return answer, asked
 
+    def test_an_html_response_is_not_the_original(self):
+        for direct in (True, False):
+            with self.subTest(direct=direct):
+                _, asked = self.save("html", direct)
+                self.assertEqual(asked, [self.ORIGINAL, self.THUMB])
+
+    def test_a_truncated_original_is_not_saved(self):
+        self.save("partial")
+
     def test_the_original_is_fetched_instead_of_the_thumbnail(self):
-        answer, asked = self.save(original_exists=True)
+        answer, asked = self.save("original")
         self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
         self.assertEqual(asked, [self.ORIGINAL])
 
     def test_the_thumbnail_is_the_fallback(self):
-        answer, asked = self.save(original_exists=False)
+        answer, asked = self.save("missing")
         self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
         self.assertEqual(asked, [self.ORIGINAL, self.THUMB])
 
