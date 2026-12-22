@@ -21,7 +21,7 @@ enum Quips {
         "ratelimit": ["The guards spotted us.", "Too many trips. The guards are watching."],
         "drm": ["This one's in a safe.", "Vault-grade lock. The rabbit knows its limits."],
         "missing": ["Someone got there first.", "The loot is gone."],
-        "already": ["Already in the stash."],
+        "already": ["Been there, grabbed that."],
         "network": ["The getaway car won't start.", "Lost the trail."],
         "timeout": ["The rabbit waited, and waited.", "Taking forever. The rabbit gave up."],
         "stopped": ["The rabbit waited, and waited.", "Taking forever. The rabbit gave up."],

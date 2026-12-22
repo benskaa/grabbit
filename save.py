@@ -73,12 +73,14 @@ ROOT = root_folder()
 
 
 def folder_name():
-    """What messages call the save folder. With its parent folder when Save To holds another one of
-    the same name."""
+    """What messages call the save folder. With the folders above it that tell it apart, when Save To
+    holds another one of the same name."""
     recent = load_config().get("recentFolders")
-    others = [Path(str(f)) for f in recent] if isinstance(recent, list) else []
-    twins = any(f.name == ROOT.name and f != ROOT for f in others)
-    return f"{ROOT.parent.name}/{ROOT.name}" if twins else ROOT.name
+    others = {Path(str(f)).parts for f in recent} - {ROOT.parts} if isinstance(recent, list) else ()
+    length = 1
+    while length < len(ROOT.parts) - 1 and any(o[-length:] == ROOT.parts[-length:] for o in others):
+        length += 1
+    return "/".join(ROOT.parts[-length:])
 
 
 def day():

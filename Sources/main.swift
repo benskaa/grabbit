@@ -11,6 +11,9 @@ if let id = Bundle.main.bundleIdentifier,
 // Grabbit with SIGPIPE. Ignored, the write fails with an error that runEngine already handles.
 signal(SIGPIPE, SIG_IGN)
 
+// macOS 26 puts a gear on Settings alone, and moves the items next to it out of line.
+UserDefaults.standard.register(defaults: ["NSMenuEnableActionImages": false])
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 

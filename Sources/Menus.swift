@@ -7,8 +7,9 @@ enum Menus {
         let font = NSFont.menuFont(ofSize: 0)
         let lines = wrapped(message, font: font, width: 300)
         item.title = message
-        item.attributedTitle = lines.count < 2 ? nil
-            : NSAttributedString(string: lines.joined(separator: "\n"), attributes: [.font: font])
+        // The system's own gray for a line that can't be clicked is too faint to read.
+        item.attributedTitle = NSAttributedString(string: lines.joined(separator: "\n"),
+                                                  attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
     }
 
     static func wrapped(_ message: String, font: NSFont, width: CGFloat) -> [String] {
