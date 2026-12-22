@@ -111,6 +111,10 @@ func checkStorage() throws {
     posts.record(files: ["/x/1.jpg", "/x/2.jpg", "/x/3.jpg"], page: nil, site: nil, account: nil)
     check(posts.grabs.map(\.files.count) == [3, 1] && posts.grabs[0].id == id && posts.grabs[0].site == "Example",
           "a post that is completed later has one entry")
+    // save.py answers "Already in" with the files that are left.
+    posts.record(files: ["/x/1.jpg", "/x/3.jpg"], page: nil, site: nil, account: nil)
+    check(posts.grabs.map(\.files.count) == [2, 1] && posts.grabs[0].id == id,
+          "a post grabbed again after one of its files was deleted is listed once")
 
     // save.py reads these names from config.json.
     let shared = root.appendingPathComponent("shared.json")

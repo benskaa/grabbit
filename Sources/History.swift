@@ -95,13 +95,15 @@ final class History {
     }
 
     /// Adds a grab at the top. The same files again move their entry to the top instead. So do more
-    /// files that include them, when the rest of a post came through later.
+    /// files that include them, when the rest of a post came through later, and fewer, when some of
+    /// them were deleted in Finder.
     func record(files: [String], page: String?, site: String?, account: String?, date: Date = Date()) {
         guard !files.isEmpty else { return }
         var grab = Grab(id: UUID().uuidString, date: date, files: files, page: page, site: site, account: account)
         let paths = Set(files)
-        if let old = grabs.first(where: { Set($0.files).isSubset(of: paths) }) {
-            grabs.removeAll { Set($0.files).isSubset(of: paths) }
+        let samePost = { (old: Grab) in paths.isSuperset(of: old.files) || paths.isSubset(of: old.files) }
+        if let old = grabs.first(where: samePost) {
+            grabs.removeAll(where: samePost)
             grab.id = old.id
             grab.page = page ?? old.page
             grab.site = site ?? old.site
