@@ -5,7 +5,7 @@
   "rules": [
     {
       "host": "threads\\.(?:com|net)",
-      "url": "/@([\\w.]+)/post/([\\w-]+)(?:/media)?/?",
+      "url": "/@([\\w.]+)/post/([\\w-]+)(?:/[^/]+)?/?",
       "id": "$2",
       "canonical": "https://www.threads.com/@$1/post/$2"
     }

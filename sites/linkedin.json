@@ -4,13 +4,13 @@
   "download": { "methods": ["page", "video"], "page": "linkedin" },
   "rules": [
     {
-      "host": "linkedin\\.com",
+      "host": "(?:[a-z]{2}\\.)?linkedin\\.com",
       "url": "/(?:embed/)?feed/update/urn:li:(activity|share|ugcPost):(\\d+)/?",
       "id": "$2",
       "canonical": "https://www.linkedin.com/feed/update/urn:li:$1:$2/"
     },
     {
-      "host": "linkedin\\.com",
+      "host": "(?:[a-z]{2}\\.)?linkedin\\.com",
       "url": "/posts/[^/]+?-(activity|share|ugcPost)-(\\d+)-[\\w-]{4}/?",
       "id": "$2",
       "canonical": "https://www.linkedin.com/feed/update/urn:li:$1:$2/"

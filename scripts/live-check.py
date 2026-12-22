@@ -12,6 +12,8 @@ ones in ~/Library/Application Support/Grabbit, so the check uses the same tools 
 --no-login, the settings are replaced by empty ones (GRABBIT_SUPPORT) that still use those tools.
 
 Links marked "login": true need the browser login. They count as skipped with --no-login.
+"files": N expects at least N files. "minWidth": N expects every picture to be at least N pixels wide,
+so a thumbnail doesn't pass for the original.
 Exits 1 if any link failed.
 """
 import argparse
@@ -59,6 +61,12 @@ def kind_of(files):
     return kinds.pop() if len(kinds) == 1 else "mixed" if kinds else "none"
 
 
+def width(path):
+    """A picture's width in pixels, or 0 when macOS can't read it."""
+    out = subprocess.run(["/usr/bin/sips", "-g", "pixelWidth", str(path)], capture_output=True, text=True).stdout.split()
+    return int(out[-1]) if out and out[-1].isdigit() else 0
+
+
 def check(entry, python, folder, support):
     env = dict(os.environ, GRABBIT_FOLDER=str(folder))
     if support:
@@ -90,6 +98,10 @@ def check(entry, python, folder, support):
             problems.append(f"expected {entry['kind']}, got {kind}")
         if entry["kind"] == "mixed" and kind != "mixed":
             problems.append("expected pictures and video")
+        narrow = [f.name for f in files if entry.get("minWidth") and f.suffix.lower() in IMAGES
+                  and width(f) < entry["minWidth"]]
+        if narrow:
+            problems.append(f"{len(narrow)} picture(s) narrower than {entry['minWidth']} px")
         if any(f.parent != folder for f in files):
             problems.append("saved outside the test folder")
     if stray:

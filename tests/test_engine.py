@@ -120,6 +120,17 @@ class Accounts(unittest.TestCase):
             self.assertEqual(save.account_from(tmp, "v"), "@handle")
             self.assertIsNone(save.account_from(tmp, "f"))
 
+    def test_a_page_reader_takes_the_account_from_the_link(self):
+        self.assertEqual(save.account_in_link("https://www.threads.com/@natgeo/post/abc"), "natgeo")
+        self.assertIsNone(save.account_in_link("https://www.linkedin.com/feed/update/urn:li:activity:1/"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "load_config", dict), \
+                mock.patch.object(save, "build_commands",
+                                  return_value=([(["/bin/sh", "-c", "mkdir -p p; printf a > p/1.jpg"], "p")], [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd):
+            answer = save.download(save.parse("https://www.threads.com/@natgeo/post/abc"))
+        self.assertEqual((answer["ok"], answer["account"]), (True, "natgeo"))
+
     def test_downloaders_are_asked(self):
         ytdlp = ["yt-dlp", "--ignore-config", "-o", "v/%(autonumber)s.%(ext)s", "https://youtu.be/x"]
         cmd = save.with_extras(ytdlp, "v")
@@ -331,8 +342,10 @@ class PartialPosts(unittest.TestCase):
         self.folder = Path(temp.name)
         self.post = save.parse("https://instagram.com/p/abc/")
 
-    def grab(self, numbers, count=None, code=0, day="2026-12-21"):
+    def grab(self, numbers, count=None, code=0, day="2026-12-21", error=None):
         script = "mkdir -p g; "
+        if error:
+            script += f"echo '{error}' >&2; "
         for n in numbers:
             script += f"printf 'picture {n}' > g/{n}.jpg; "
             if count:
@@ -362,6 +375,19 @@ class PartialPosts(unittest.TestCase):
         self.assertEqual(sorted(whole["files"]), sorted(str(p) for p in self.folder.iterdir()))
         self.assertEqual(sorted(p.stem[-2:] for p in self.folder.iterdir()), ["01", "02", "03", "04", "05"])
         self.assertTrue(self.grab([1], count=5)["message"].startswith("Already in"))
+
+    def test_a_missing_part_does_not_ask_for_another_try(self):
+        gone = self.grab([1, 2, 3], count=4, code=4,
+                         error="[youtube] abc: Video unavailable. This video is no longer available")
+        self.assertEqual(gone["message"], f"Saved 3 of 4 from Instagram to {self.folder.name}. "
+                                          "The rest is private, gone or needs a login, so grabbing it again won't help.")
+        self.assertEqual(gone["reason"], "partial")
+        private = self.grab([1, 2, 3, 4], count=5, code=4, day="2026-12-22",
+                            error="[vimeo] 1: Unable to download webpage: HTTP Error 401: Unauthorized")
+        self.assertIn("grabbing it again won't help", private["message"])
+        # A dropped connection is worth another try.
+        slow = self.grab([1, 2, 3, 4], count=5, code=4, day="2026-12-23", error="Connection reset by peer")
+        self.assertTrue(slow["message"].endswith("Grab it again to try the rest."))
 
     def test_a_downloader_error_without_a_count_is_said(self):
         first = self.grab([1, 2], code=4)
@@ -402,6 +428,40 @@ class PartialPosts(unittest.TestCase):
         self.assertEqual(save.expected_files(self.folder, "p"), 2)
 
 
+class PicturePages(unittest.TestCase):
+    """A link to a page about a picture (Wikimedia's File: pages) saves the picture the page names."""
+    THUMB = "https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/X.jpg/960px-X.jpg"
+    ORIGINAL = "https://upload.wikimedia.org/wikipedia/commons/3/30/X.jpg"
+
+    def save(self, original_exists):
+        asked = []
+
+        def get(link, referer, target):
+            asked.append(link)
+            works = link == self.THUMB or original_exists
+            return ["/bin/sh", "-c", f"printf img > {target}.jpg" if works else "exit 22"]
+
+        page = [(["/bin/sh", "-c", "mkdir -p f; printf '<html>' > f/download"], "f")]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "build_commands", return_value=(page, [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
+                mock.patch.object(save, "mime_type", return_value="text/html"), \
+                mock.patch.object(save, "page_picture", return_value=self.THUMB), \
+                mock.patch.object(save, "file_command", get), mock.patch.object(save, "name_by_type"):
+            answer = save.download(save.generic("https://commons.wikimedia.org/wiki/File:X.jpg"))
+        return answer, asked
+
+    def test_the_original_is_fetched_instead_of_the_thumbnail(self):
+        answer, asked = self.save(original_exists=True)
+        self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
+        self.assertEqual(asked, [self.ORIGINAL])
+
+    def test_the_thumbnail_is_the_fallback(self):
+        answer, asked = self.save(original_exists=False)
+        self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
+        self.assertEqual(asked, [self.ORIGINAL, self.THUMB])
+
+
 class FolderName(unittest.TestCase):
     def test_folders_of_the_same_name_are_told_apart(self):
         with mock.patch.object(save, "ROOT", Path("/work/salmon/Images")):
@@ -421,6 +481,27 @@ class PageAgain(unittest.TestCase):
                 mock.patch.object(save, "with_extras", lambda cmd, sub: cmd):
             answer = save.download(save.parse("https://instagram.com/p/abc/"))
         self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
+
+    def test_the_video_downloader_runs_again_after_a_401_from_the_page(self):
+        script = "echo x >> runs; [ $(wc -l < runs) = 2 ] && mkdir v && echo a > v/1.mp4 && exit 0; " \
+                 "echo 'ERROR: [vimeo] 1: Unable to download webpage: HTTP Error 401: Unauthorized' >&2; exit 1"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "build_commands", return_value=([(["/bin/sh", "-c", script], "v")], [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
+                mock.patch.object(save, "needs_conversion", return_value=False):
+            answer = save.download(save.parse("https://vimeo.com/1231885912"))
+        self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
+
+    def test_a_401_from_the_video_page_is_given_up_after_three_tries(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as counter:
+            script = f"echo x >> {counter}/runs; echo 'Unable to download webpage: HTTP Error 401: Unauthorized' >&2; exit 1"
+            with mock.patch.object(save, "ROOT", Path(tmp)), \
+                    mock.patch.object(save, "build_commands", return_value=([(["/bin/sh", "-c", script], "v")], [])), \
+                    mock.patch.object(save, "with_extras", lambda cmd, sub: cmd):
+                answer = save.download(save.parse("https://vimeo.com/1231885912"))
+            self.assertEqual((Path(counter) / "runs").read_text().split(), ["x"] * 3)
+        self.assertFalse(answer["ok"])
+        self.assertEqual(answer["reason"], "login")
 
     def test_a_downloaders_exit_code_reaches_grabbit(self):
         # gallery-dl's main() returns its exit code, and doesn't exit with it.
