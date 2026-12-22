@@ -378,7 +378,21 @@ class Actions: NSObject {
     }
 }
 
+extension Actions: NSApplicationDelegate {
+    /// Opening Grabbit again while it runs. The way in when the rabbit doesn't fit in the menu bar.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if let welcome = Onboarding.shared.window, welcome.isVisible {
+            app.activate(ignoringOtherApps: true)
+            welcome.makeKeyAndOrderFront(nil)
+        } else {
+            openSettings()
+        }
+        return false
+    }
+}
+
 let actions = Actions()
+app.delegate = actions
 app.mainMenu = Menus.windowKeys(settings: #selector(Actions.openSettings), target: actions)
 func add(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {
     let entry = menu.addItem(withTitle: title, action: selector, keyEquivalent: key)

@@ -64,6 +64,8 @@ The browser extension only talks to Grabbit on your Mac. It reads a page when yo
 
 ## Settings
 
+Rabbit → **Settings…**. Can't see the rabbit because the menu bar is full? Open Grabbit again from Applications.
+
 - **Shortcut:** choose your own instead of ⌃⌥S.
 - **Save to** and **File names:** where files go, and whether the name includes the account.
 - **Video quality:** *Compatible* (H.264, up to 1080p) or *Best available* (up to 4K).
