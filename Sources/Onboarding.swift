@@ -357,8 +357,12 @@ final class Onboarding: NSObject, NSWindowDelegate {
     }
 
     static func installedBrowsers() -> [InstalledBrowser] {
-        ["com.google.Chrome", "company.thebrowser.Browser", "com.brave.Browser", "com.microsoft.edgemac",
-         "com.vivaldi.Vivaldi", "org.chromium.Chromium", "org.mozilla.firefox"].compactMap { id in
+        var ids = ["com.google.Chrome", "company.thebrowser.Browser", "com.brave.Browser", "com.microsoft.edgemac",
+                   "com.vivaldi.Vivaldi", "org.chromium.Chromium", "org.mozilla.firefox"]
+        // The Mac's default browser too, when it's another one Grabbit knows (Opera, Dia, Comet, Aside and so on).
+        if let standard = BrowserBridge.defaultBrowser, !ids.contains(standard),
+           BrowserBridge.browser(standard).map({ $0.family != .safari }) == true { ids.append(standard) }
+        return ids.compactMap { id in
             guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id),
                   let browser = BrowserBridge.browser(id) else { return nil }
             return InstalledBrowser(name: browser.name, icon: NSWorkspace.shared.icon(forFile: app.path))
