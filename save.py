@@ -361,7 +361,7 @@ def package_command(package, program):
     folder = vendor_with(package)
     if folder:
         return [sys.executable, "-IB", "-c",
-                f"import sys; sys.path.insert(0, sys.argv.pop(1)); from {package} import main; main()",
+                f"import sys; sys.path.insert(0, sys.argv.pop(1)); from {package} import main; sys.exit(main())",
                 str(folder)]
     if BUNDLED:
         return None
@@ -1129,7 +1129,12 @@ def download(post):
         deadline = time.monotonic() + (YOUTUBE_START_SECONDS if youtube else IDLE_SECONDS)
         for cmd, sub in commands:
             try:
-                code, deadline, err = run_download(with_extras(cmd, sub), tmp, deadline)
+                # Facebook answers now and then with a page gallery-dl can't read, and crashes on. The next
+                # answer is usually fine.
+                for _ in range(3):
+                    code, deadline, err = run_download(with_extras(cmd, sub), tmp, deadline)
+                    if sub != "g" or "An unexpected error occurred" not in err or any((Path(tmp) / sub).glob("*")):
+                        break
                 errors.append(err)
                 # gallery-dl exits non-zero when one file of many fails. Keep what arrived.
                 # Other tools can leave partial intermediate files, so they must succeed.

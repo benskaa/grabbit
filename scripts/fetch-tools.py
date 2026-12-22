@@ -144,7 +144,7 @@ LAUNCHER = """#!/bin/sh
 here=$(cd "$(dirname "$0")/.." && pwd)
 python="$here/python/$(uname -m)/bin/python3"
 [ -x "$python" ] || exit 1
-exec "$python" -IB -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from yt_dlp import main; main()' "$here/vendor" --no-js-runtimes --js-runtimes "quickjs:$here/bin/qjs" "$@"
+exec "$python" -IB -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from yt_dlp import main; sys.exit(main())' "$here/vendor" --no-js-runtimes --js-runtimes "quickjs:$here/bin/qjs" "$@"
 """
 
 

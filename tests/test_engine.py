@@ -403,6 +403,24 @@ class PartialPosts(unittest.TestCase):
 
 
 class PageAgain(unittest.TestCase):
+    def test_gallery_dl_runs_again_after_a_crash(self):
+        script = "echo x >> runs; [ $(wc -l < runs) = 2 ] && mkdir g && echo a > g/1.jpg && exit 0; " \
+                 "echo '[error] An unexpected error occurred: KeyError' >&2; exit 1"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "build_commands", return_value=([(["/bin/sh", "-c", script], "g")], [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd):
+            answer = save.download(save.parse("https://instagram.com/p/abc/"))
+        self.assertEqual((answer["ok"], len(answer["files"])), (True, 1))
+
+    def test_a_downloaders_exit_code_reaches_grabbit(self):
+        # gallery-dl's main() returns its exit code, and doesn't exit with it.
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "gallery_dl"
+            package.mkdir()
+            (package / "__init__.py").write_text("def main(): return 4")
+            with mock.patch.object(save, "vendor_with", lambda name: Path(tmp)):
+                self.assertEqual(subprocess.run(save.gallery_command()).returncode, 4)
+
     def test_a_page_without_the_post_is_fetched_again(self):
         fetched = []
 
