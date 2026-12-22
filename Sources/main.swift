@@ -465,6 +465,10 @@ DispatchQueue.main.async {
 BrowserBridge.copyExtension()
 BrowserBridge.installHosts()
 Hotkey.onPress = { actions.capture() }
+// Otherwise save.py goes on without Grabbit, and saves files the history never hears about.
+NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+    actions.jobs.forEach { $0.cancel() }
+}
 let registered = Hotkey.register(Config.shared.shortcut)
 if registered != noErr {
     show("\(Config.shared.shortcut.display) is taken. Open Settings to pick another.", .failed)
