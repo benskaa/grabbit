@@ -38,4 +38,4 @@ scripts/readme-images.sh                     # the README's demo and pictures (n
 
 ## Releases
 
-`scripts/release.sh` builds one DMG per processor type into `build/`. With an Apple Developer ID it also signs and notarizes them (see `scripts/notarize.sh`). It never publishes anything. The exact versions of the bundled tools, with checksums, are in `scripts/tools.json`.
+`scripts/release.sh` builds one DMG per processor type into `build/`. With an Apple Developer ID it also signs and notarizes them (see `scripts/notarize.sh`). The disk image window (picture, icon places) is made by `scripts/dmg/`: edit `background.html` for the picture and `settings.py` for the icon places, and keep the two in step. It uses [dmgbuild](https://github.com/dmgbuild/dmgbuild), which `scripts/dmg/build-dmg.sh` installs into `build/dmg-venv` the first time. It never publishes anything. The exact versions of the bundled tools, with checksums, are in `scripts/tools.json`.
