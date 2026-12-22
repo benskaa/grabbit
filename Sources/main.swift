@@ -160,7 +160,12 @@ let asideCLI = FileManager.default.homeDirectoryForCurrentUser.appendingPathComp
 class Actions: NSObject {
     var capturing = false
 
-    @objc func openFolder() { NSWorkspace.shared.open(Config.shared.saveFolder) }
+    @objc func openFolder() {
+        let folder = Config.shared.saveFolder
+        // The suggested folder isn't there before the first grab.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if !NSWorkspace.shared.open(folder) { NSSound.beep() }
+    }
     @objc func openSettings() { SettingsWindow.shared.show() }
     @objc func quit() { app.terminate(nil) }
 
