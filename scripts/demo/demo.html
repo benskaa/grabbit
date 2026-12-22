@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8">
+<!-- The README's demo: point, press, saved. draw(t) shows the moment t, in seconds. Photo: NASA, public domain. -->
+<style>
+* { box-sizing: border-box; margin: 0 }
+body { width: 960px; height: 560px; background: #f1f1ef; font-family: -apple-system, sans-serif; color: #111; overflow: hidden; position: relative }
+body > * { position: absolute }
+.window { left: 48px; top: 44px; width: 540px; height: 392px; background: #fff; border-radius: 14px; box-shadow: 0 0 0 1px #0002, 0 14px 34px #0002; overflow: hidden }
+.bar { height: 42px; background: #f6f6f6; border-bottom: 1px solid #0001; display: flex; align-items: center; padding: 0 16px; gap: 8px }
+.bar i { width: 12px; height: 12px; border-radius: 6px; background: #d3d3d1 }
+.bar b { margin: 0 auto; width: 260px; height: 24px; border-radius: 7px; background: #e8e8e6; font: 13px/24px -apple-system; color: #666; text-align: center; transform: translateX(-26px) }
+.photo { background: url(photo.jpg) center / cover; border-radius: 8px }
+#photo { left: 80px; top: 118px; width: 340px; height: 286px }
+#frame { left: 74px; top: 112px; width: 352px; height: 298px; border-radius: 13px; border: 4px solid #111 }
+.text { left: 444px; top: 122px; width: 112px }
+.text i { display: block; height: 10px; border-radius: 5px; background: #e6e6e4; margin-bottom: 13px }
+#folder { left: 672px; top: 150px; width: 220px; height: 170px }
+#folder i { position: absolute; border-radius: 14px }
+.back { left: 0; top: 0; width: 92px; height: 60px; background: #4aa3df }
+.back2 { left: 0; top: 18px; width: 220px; height: 152px; background: #4aa3df }
+#inside { left: 712px; top: 126px; width: 140px; height: 118px; border-radius: 8px; border: 4px solid #fff; box-shadow: 0 2px 10px #0003 }
+.front { left: 672px; top: 206px; width: 220px; height: 114px; background: linear-gradient(#7cc4f2, #5fb2e8); border-radius: 14px }
+#name { left: 632px; top: 334px; width: 300px; text-align: center; font-size: 17px; font-weight: 600 }
+#check { left: 862px; top: 286px; width: 52px; height: 52px; border-radius: 26px; background: #21a34a; border: 4px solid #f1f1ef }
+#check svg { position: absolute; left: 10px; top: 11px }
+#fly { left: 0; top: 0; width: 340px; height: 286px; transform-origin: 0 0; box-shadow: 0 10px 30px #0004 }
+#keys { left: 80px; top: 306px; width: 340px; display: flex; justify-content: center; gap: 12px }
+#keys b { height: 74px; min-width: 74px; padding: 0 16px; border: 3px solid #111; border-radius: 14px; background: #fff; box-shadow: 0 5px 0 #111; font: 600 28px/66px -apple-system; text-align: center }
+#caption { left: 0; top: 468px; width: 960px; text-align: center; font: 700 34px ui-rounded, -apple-system }
+#cursor { left: 0; top: 0 }
+#fade { inset: 0; background: #f1f1ef }
+</style>
+<div class="window"><div class="bar"><i></i><i></i><i></i><b>nasa.gov</b></div></div>
+<div class="photo" id="photo"></div>
+<div class="text"><i></i><i></i><i style="width:80%"></i><i style="margin-top:28px"></i><i></i><i style="width:60%"></i></div>
+<div id="frame"></div>
+<div id="folder"><i class="back"></i><i class="back2"></i></div>
+<div class="photo" id="inside"></div>
+<div class="front"></div>
+<div id="name">Grabbit</div>
+<div id="check"><svg width="24" height="22" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12l6 6L21 4"/></svg></div>
+<div class="photo" id="fly"></div>
+<div id="keys"><b>⌃</b><b>⌥</b><b>S</b></div>
+<div id="caption"></div>
+<svg id="cursor" width="34" height="44" viewBox="0 0 17 22"><path d="M1 1v16l4-3.7 2.7 6.2 2.9-1.2-2.7-6.1H13.500z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+<div id="fade"></div>
+<script>
+const $ = id => document.getElementById(id)
+const part = (t, a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)))
+const ease = x => x < .5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2
+const pop = x => x <= 0 ? 0 : 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2
+const LENGTH = 6
+function draw(t) {
+  const move = ease(part(t, .3, 1.3))
+  $("cursor").style.transform = `translate(${620 - 370 * move}px, ${440 - 190 * move}px)`
+  $("frame").style.opacity = part(t, 1.25, 1.4) * (1 - part(t, 3, 3.3))
+  const keys = part(t, 1.7, 2) * (1 - part(t, 2.9, 3.1)), down = part(t, 2.25, 2.35) * (1 - part(t, 2.6, 2.7))
+  $("keys").style.opacity = keys
+  for (const key of $("keys").children) {
+    key.style.transform = `translateY(${12 * (1 - keys) + 5 * down}px)`
+    key.style.boxShadow = `0 ${5 - 5 * down}px 0 #111`
+    key.style.background = down > .5 ? "#e4e4e2" : "#fff"
+  }
+  const fly = ease(part(t, 2.45, 3.2)), flying = t > 2.45 && t < 3.2
+  const scale = 1 - fly * (1 - 140 / 340)
+  $("fly").style.visibility = flying ? "visible" : "hidden"
+  $("fly").style.transform = `translate(${80 + 632 * fly}px, ${118 + 8 * fly - 90 * Math.sin(Math.PI * fly)}px) scale(${scale})`
+  $("inside").style.visibility = t >= 3.2 ? "visible" : "hidden"
+  $("inside").style.transform = `translateY(${-14 * Math.sin(Math.PI * part(t, 3.2, 3.5))}px)`
+  $("check").style.transform = `scale(${pop(part(t, 3.3, 3.65))})`
+  $("caption").textContent = t < 1.7 ? "Point at a picture or video" : t < 3.2 ? "Press ⌃⌥S" : "The original is on your Mac"
+  $("fade").style.opacity = Math.max(1 - part(t, 0, .2), part(t, LENGTH - .25, LENGTH))
+}
+draw(0)
+</script>

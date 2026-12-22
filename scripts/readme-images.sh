@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Makes the README's pictures in docs/images from scripts/render-previews.sh's, which show made-up
-# grabs. Run that first. Needs ffmpeg.
+# Makes the README's pictures in docs/images: the demo from scripts/demo, the rest from
+# scripts/render-previews.sh's. Run that first. Needs ffmpeg.
 set -euo pipefail
 cd "${0:A:h}/.."
 IN=build/previews
@@ -14,10 +14,17 @@ picture() {
 }
 for look in light dark; do
     picture welcome-1-hello-$look.png welcome-$look.png "scale=600:-1:flags=lanczos"
-    # The first two rows.
-    picture history-$look.png history-$look.png "crop=iw:ih*0.735:0:0,scale=1200:-1:flags=lanczos"
 done
 # The eight states at large size: the first row is a light menu bar, the second a dark one.
 picture menubar-states.png menubar-light.png "crop=2192:224:0:0,scale=1096:-1:flags=lanczos"
 picture menubar-states.png menubar-dark.png "crop=2192:224:0:232,scale=1096:-1:flags=lanczos"
+# The demo at the top: scripts/demo/demo.html, drawn frame by frame.
+FRAMES=$(mktemp -d)
+trap 'rm -rf "$FRAMES"' EXIT
+mkdir -p build/obj
+swiftc -o build/obj/demo scripts/demo/render.swift
+build/obj/demo scripts/demo/demo.html "$FRAMES" 20
+ffmpeg -nostdin -v error -y -framerate 20 -i "$FRAMES/%04d.png" -vf \
+    "scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=200[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
+    "$OUT/demo.gif"
 ls -l "$OUT"

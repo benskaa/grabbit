@@ -187,7 +187,7 @@ final class Thumbnails {
     static let shared = Thumbnails()
     private let cache = NSCache<NSString, NSImage>()
 
-    init() { cache.countLimit = 100 }
+    init() { cache.totalCostLimit = 60_000_000 }  // bytes of pixels
 
     func cached(_ url: URL, size: CGSize) -> NSImage? {
         cache.object(forKey: key(url, size))
@@ -201,7 +201,9 @@ final class Thumbnails {
         QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { [cache] representation, _ in
             DispatchQueue.main.async {
                 let image = representation?.nsImage ?? NSWorkspace.shared.icon(forFile: url.path)
-                if representation != nil { cache.setObject(image, forKey: key) }
+                if let pixels = representation?.cgImage {
+                    cache.setObject(image, forKey: key, cost: pixels.bytesPerRow * pixels.height)
+                }
                 done(image)
             }
         }

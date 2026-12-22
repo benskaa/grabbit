@@ -7,10 +7,7 @@ A free menu-bar app for macOS 13 and later.</p>
 
 <p align="center"><a href="https://github.com/wiltrus/grabbit/releases/latest"><b>Download Grabbit</b></a></p>
 
-<p align="center"><picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/images/history-dark.png">
-<img src="docs/images/history-light.png" width="720" alt="The History window: saved pictures and videos in a grid, each with its site, account and date">
-</picture></p>
+<p align="center"><img src="docs/images/demo.gif" width="720" alt="Point at a picture on a web page, press ⌃⌥S, and the picture lands in your Grabbit folder with a green check mark"></p>
 
 ## Get it
 

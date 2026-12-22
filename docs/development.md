@@ -21,7 +21,7 @@ scripts/build-app.sh                         # build with all tools bundled
 scripts/clean-mac-check.sh                   # bundled tools with an empty home; LIVE=1 adds real downloads
 scripts/check-engine.sh                      # the app's side of progress and Cancel, settings and history
 scripts/render-previews.sh                   # every window and the menu-bar icon offscreen, and a check of the keys
-scripts/readme-images.sh                     # the README's pictures, from the previews (needs ffmpeg)
+scripts/readme-images.sh                     # the README's demo and pictures (needs ffmpeg)
 ```
 
 ## Layout

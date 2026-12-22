@@ -415,12 +415,15 @@ final class GridLayout: NSCollectionViewFlowLayout {
     override func prepare() {
         let width = collectionView?.bounds.width ?? 0
         let spacing = minimumInteritemSpacing
-        let columns = max(1, Int((width - 2 * margin + spacing) / (itemSize.width + spacing)))
+        // A scroll bar that takes up room is part of the right margin, so the grid stays centred.
+        let full = max(width, collectionView?.enclosingScrollView?.bounds.width ?? 0)
+        let margin = max(margin, full - width + 1)
+        let columns = max(1, Int((full - 2 * margin + spacing) / (itemSize.width + spacing)))
         let used = CGFloat(columns) * itemSize.width + CGFloat(columns - 1) * spacing
         // Rounded down, so rounding never leaves a column out.
-        let side = max(margin, ((width - used) / 2).rounded(.down) - 1)
+        let side = max(margin, ((full - used) / 2).rounded(.down) - 1)
         sectionInset.left = side
-        sectionInset.right = side
+        sectionInset.right = side - (full - width)
         lastWidth = width
         super.prepare()
     }
@@ -430,11 +433,13 @@ final class GridLayout: NSCollectionViewFlowLayout {
     }
 }
 
-/// One grab in the grid, like a print on a contact sheet: the whole picture, uncropped and on a
-/// neutral ground, with the site, the account and the date under it.
+/// One grab in the grid: a tile of the same size for every picture, so the rows and gaps are even,
+/// with the site, the account and the date under it.
 final class GrabItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("GrabItem")
     static let thumbnail = NSSize(width: 188, height: 141)
+    /// Asked for larger than the tile, so a tall picture is still sharp when it fills the width.
+    private static let source = NSSize(width: 280, height: 280)
     private static let padding: CGFloat = 9
     static let size = NSSize(width: thumbnail.width + 2 * padding, height: thumbnail.height + 2 * padding + 42)
     private static let language = Locale(identifier: "en_" + (Locale.current.region?.identifier ?? "GB"))
@@ -510,11 +515,11 @@ final class GrabItem: NSCollectionViewItem {
         cell.missing = files.isEmpty
         cell.picture = nil
         if let first = files.first {
-            if let image = Thumbnails.shared.cached(first, size: GrabItem.thumbnail) {
+            if let image = Thumbnails.shared.cached(first, size: GrabItem.source) {
                 cell.picture = image
             } else {
                 let id = grab.id
-                Thumbnails.shared.load(first, size: GrabItem.thumbnail, scale: scale) { [weak self] image in
+                Thumbnails.shared.load(first, size: GrabItem.source, scale: scale) { [weak self] image in
                     guard let self, self.grabID == id else { return }
                     self.cell.picture = image
                     self.cell.fadeIn()
@@ -594,24 +599,15 @@ final class CellView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
 
-    /// Where the picture goes: whole, at the bottom of its box, right above its title.
-    private var place: NSRect {
-        guard let picture, picture.size.width > 0, picture.size.height > 0 else {
-            return missing ? pictureBox.insetBy(dx: 0, dy: 8).offsetBy(dx: 0, dy: 8) : .zero
-        }
-        let scale = min(pictureBox.width / picture.size.width, pictureBox.height / picture.size.height)
-        let size = NSSize(width: (picture.size.width * scale).rounded(), height: (picture.size.height * scale).rounded())
-        return NSRect(x: pictureBox.minX, y: pictureBox.maxY - size.height, width: size.width, height: size.height)
-    }
-
     private func arrange() {
-        let place = place
+        let place = pictureBox
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         print.frame = place
+        // The middle of the picture fills the tile. Something tiny, like a file icon, is shown whole.
+        print.contentsGravity = (picture?.size.width ?? 0) > 32 ? .resizeAspectFill : .resizeAspect
         print.contents = picture?.layerContents(forContentsScale: window?.backingScaleFactor ?? 2)
         ring.frame = place.insetBy(dx: -4.5, dy: -4.5)
-        ring.isHidden = place.isEmpty
         CATransaction.commit()
         gone.isHidden = !missing
         gone.frame = place
