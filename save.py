@@ -1026,22 +1026,28 @@ def page_main(args):
     read, _ = PAGES[reader]
     folder.mkdir(parents=True, exist_ok=True)
     page = folder.parent / (folder.name + "-page.html")
-    run = subprocess.run(["/usr/bin/curl", "-q", "-sSL", "--compressed", "--max-time", "30", "-A", PAGE_AGENT]
-                         + WEB_ONLY + PAGE_HEADERS + (["-b", *jar] if jar else [])
-                         + ["-o", str(page), "-w", "%{http_code}", url], capture_output=True, text=True)
-    code = run.stdout.strip()
-    if run.returncode:
-        print(run.stderr.strip() or "curl failed", file=sys.stderr)
-        return 1
-    if code == "202":
-        # Amazon's firewall in front of Dribbble answers 202 with an empty page and a challenge.
-        print("The site asked for a browser check (HTTP 202 challenge)", file=sys.stderr)
-        return 1
-    if not code.startswith("2"):
-        print(f"HTTP Error {code}", file=sys.stderr)
-        return 1
-    items = read(page.read_text(errors="replace"), url)
-    if not items:
+    # LinkedIn answers now and then with another version of the page, without the post's pictures.
+    for attempt in range(3):
+        if attempt:
+            time.sleep(1)
+        run = subprocess.run(["/usr/bin/curl", "-q", "-sSL", "--compressed", "--max-time", "30", "-A", PAGE_AGENT]
+                             + WEB_ONLY + PAGE_HEADERS + (["-b", *jar] if jar else [])
+                             + ["-o", str(page), "-w", "%{http_code}", url], capture_output=True, text=True)
+        code = run.stdout.strip()
+        if run.returncode:
+            print(run.stderr.strip() or "curl failed", file=sys.stderr)
+            return 1
+        if code == "202":
+            # Amazon's firewall in front of Dribbble answers 202 with an empty page and a challenge.
+            print("The site asked for a browser check (HTTP 202 challenge)", file=sys.stderr)
+            return 1
+        if not code.startswith("2"):
+            print(f"HTTP Error {code}", file=sys.stderr)
+            return 1
+        items = read(page.read_text(errors="replace"), url)
+        if items:
+            break
+    else:
         print("Found no pictures or videos in this post", file=sys.stderr)
         return 1
     # For download(), to see whether all of them came.
@@ -1164,14 +1170,17 @@ def download(post):
                 partial = failed and (total < expected if expected else code != 0)
                 # Convert the entire post first. Cancelling a later video must not leave an
                 # incomplete post that looks like a duplicate on the next attempt.
-                ready = []
+                ready, original = [], False
                 for i, p in enumerate(files, 1):
                     downloaded = prints[p]
                     converted = Path(tmp) / f"converted-{i}.mp4"
                     if config.get("quality", "compatible") == "compatible" and needs_conversion(p):
                         tell(STAGE, "convert")
-                        compatible_copy(p, converted)
-                        p = converted
+                        try:
+                            compatible_copy(p, converted)
+                            p = converted
+                        except (subprocess.CalledProcessError, OSError):
+                            original = True  # It did arrive, and other players may open it.
                     if partial:
                         note(p, "-w", downloaded)
                     ready.append(p)
@@ -1198,8 +1207,9 @@ def download(post):
                     return result(True, f"Saved {count} from {name} to {ROOT.name}.{missed} "
                                         "Grab it again to try the rest.",
                                   existing + saved, reason="partial", account=account, **about)
-                return result(True, f"Saved {total} from {name} to {ROOT.name}", existing + saved,
-                              account=account, **about)
+                kept = ". A video couldn't be converted, so you got the original." if original else ""
+                return result(True, f"Saved {total} from {name} to {ROOT.name}{kept}", existing + saved,
+                              reason="original" if original else None, account=account, **about)
     if cookie_problem:
         errors.insert(0, cookie_problem)
     reason, message = explain(errors, missing)

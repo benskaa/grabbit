@@ -45,7 +45,7 @@ A badge on the rabbit fills up while a video downloads, and turns into a check m
 
 ## Find your files
 
-- **Recent** in the menu shows the last five. **Show All in History** shows everything, newest first. Search by site, account or file name.
+- **Recent** in the menu shows the last five. **Show All in History** shows the last 500 grabs, newest first. Search by site, account or file name.
 - Drag a thumbnail into Finder, Premiere or Photoshop. Right-click to show the file in Finder, open the post or copy a credit line (*Photo: @fjordfilm / Instagram*).
 - **Save To** in the menu switches between folders, for example one per project.
 - In History: arrows move, Return opens, Space shows Quick Look, Delete removes from the history (never the file, ⌘Z undoes it), ⌘F searches.

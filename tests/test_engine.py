@@ -280,6 +280,24 @@ class Results(unittest.TestCase):
                 save.download(post)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_a_video_that_cannot_be_converted_is_kept_as_it_came(self):
+        post = save.parse("https://instagram.com/p/abc/")
+        commands = [(["/bin/sh", "-c", "mkdir g; echo b > g/1.webm"], "g")]
+
+        def broken(path, target):
+            target.write_text("half")
+            raise subprocess.CalledProcessError(1, "ffmpeg")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "ROOT", Path(tmp)), \
+                mock.patch.object(save, "build_commands", return_value=(commands, [])), \
+                mock.patch.object(save, "with_extras", lambda cmd, sub: cmd), \
+                mock.patch.object(save, "needs_conversion", lambda p: True), \
+                mock.patch.object(save, "tell"), mock.patch.object(save, "compatible_copy", broken):
+            answer = save.download(post)
+            self.assertTrue(answer["ok"])
+            self.assertEqual(answer["reason"], "original")
+            self.assertEqual([(p.suffix, p.read_text()) for p in Path(tmp).iterdir()], [(".webm", "b\n")])
+
     def test_cancel_right_after_saving_still_reports_the_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             answer = save.result
@@ -382,6 +400,27 @@ class PartialPosts(unittest.TestCase):
                 mock.patch.object(save, "name_by_type"), mock.patch.object(subprocess, "run", run):
             save.page_main(["linkedin", "https://example.com/post", str(self.folder / "p")])
         self.assertEqual(save.expected_files(self.folder, "p"), 2)
+
+
+class PageAgain(unittest.TestCase):
+    def test_a_page_without_the_post_is_fetched_again(self):
+        fetched = []
+
+        def run(cmd, **kwargs):
+            if "-w" in cmd:
+                fetched.append(cmd)
+                Path(cmd[cmd.index("-o") + 1]).write_text("post" if len(fetched) == 2 else "other")
+                return subprocess.CompletedProcess(cmd, 0, "200", "")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        def read(text, url):
+            return [["https://example.com/1"]] if text == "post" else []
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(save.PAGES, {"linkedin": (read, False)}), \
+                mock.patch.object(save, "name_by_type"), mock.patch.object(save.time, "sleep"), \
+                mock.patch.object(subprocess, "run", run):
+            self.assertEqual(save.page_main(["linkedin", "https://example.com/post", tmp + "/p"]), 0)
+            self.assertEqual(len(fetched), 2)
 
 
 class ToolUpdate(unittest.TestCase):
