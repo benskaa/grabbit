@@ -185,7 +185,7 @@ class Progress(unittest.TestCase):
                 mock.patch.object(save, "cookie_file"), \
                 mock.patch.object(save, "aside_cookies", side_effect=save.Stopped):
             with self.assertRaises(save.Stopped):
-                save.cookie_args({"cookiesFrom": "aside"}, "/tmp", "https://example.com/")
+                save.cookie_args({"cookiesFrom": "aside"}, "https://example.com/")
 
     def test_quiet_downloader_still_times_out(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "IDLE_SECONDS", 0.5), \

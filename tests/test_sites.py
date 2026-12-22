@@ -755,8 +755,11 @@ class PageReaders(unittest.TestCase):
         self.assertEqual(cmd[8:], [])  # Threads reads the page without the login.
 
     def test_dribbble_page_borrows_the_login(self):
-        cmd, _ = self.commands("https://dribbble.com/shots/27998324", {"cookiesFrom": "chrome"})[0]
-        self.assertEqual(cmd[8:], ["--cookies-from-browser", "chrome"])
+        # Written before the reader starts: that process can be killed, and would leave the login behind.
+        with mock.patch.object(save, "aside_cookies", lambda path, url, browser: f"{browser} {path}"):
+            cmd, _ = self.commands("https://dribbble.com/shots/27998324", {"cookiesFrom": "chrome"})[0]
+        self.assertRegex(cmd[8], r"^chrome .*/grabbit-cookies-\w+\.txt$")
+        self.assertEqual(cmd[9:], [])
         cmd, _ = self.commands("https://dribbble.com/shots/27998324", {})[0]
         self.assertEqual(cmd[8:], [])
 

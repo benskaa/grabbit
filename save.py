@@ -767,11 +767,7 @@ def compatible_copy(path, target):
     ], check=True)
 
 
-# Browsers yt-dlp and gallery-dl can read cookies from.
-COOKIE_BROWSERS = {"aside", "chrome", "safari", "firefox", "brave", "edge", "vivaldi", "chromium", "opera"}
-
-
-# Where each browser keeps its cookies, under the home folder.
+# The browsers whose login Grabbit can use, and where each keeps its cookies, under the home folder.
 COOKIE_STORES = {
     "aside": ["Library/Application Support/Aside/*/Cookies",
               "Library/Application Support/Aside/*/Network/Cookies"],
@@ -811,22 +807,21 @@ def cookie_file():
 cookie_problem = None
 
 
-def cookie_args(config, tmp=None, url=""):
+def cookie_args(config, url, as_file=False):
     """Borrow the login from a browser's cookies, only when the user chose one in Settings.
     Reading them can make macOS ask for Keychain access, so this is never on by default.
-    A browser that isn't on this Mac is skipped: asking for it would fail every download."""
+    A browser that isn't on this Mac is skipped: asking for it would fail every download.
+    as_file always gives a cookies.txt, for curl."""
     global cookie_problem
     browser = str(config.get("cookiesFrom") or "").lower()
-    if browser not in COOKIE_BROWSERS or not has_cookies(browser):
+    if not has_cookies(browser):
         return []
-    if browser != "aside":
+    if browser != "aside" and not as_file:
         return ["--cookies-from-browser", browser]
-    if tmp is None:
-        return []
     try:
-        return ["--cookies", aside_cookies(cookie_file(), url)]
-    except Exception as e:  # Keychain refused, locked database, a change in Aside
-        cookie_problem = f"Could not read Aside cookies: failed to decrypt ({type(e).__name__})"
+        return ["--cookies", aside_cookies(cookie_file(), url, browser)]
+    except Exception as e:  # Keychain refused, locked database, a change in the browser
+        cookie_problem = f"Could not read browser cookies: failed to decrypt ({type(e).__name__})"
         return []
 
 
@@ -837,7 +832,7 @@ def site_domain(url):
     return ".".join(parts[-keep:])
 
 
-def aside_cookies(path, url, browser="aside"):
+def aside_cookies(path, url, browser):
     """Aside keeps its login like Chrome does, but under its own name, which yt-dlp and gallery-dl
     don't know. Copies the cookies for this one site into a cookies.txt they can both read.
     Also used for other browsers when a tool needs a cookies.txt (curl, for pages)."""
@@ -1017,34 +1012,22 @@ PAGE_RUNNER = ("import importlib.util, sys; "
                "sys.exit(save.page_main(sys.argv[2:]))")
 
 
-def page_command(reader, url, folder, cookies):
+def page_command(reader, url, folder, jar):
     """Runs page_main in its own process, so it can be stopped and watched like the downloaders.
     -B: a compiled save.py inside the app would break its signature."""
-    return [sys.executable, "-IB", "-c", PAGE_RUNNER, str(Path(__file__).resolve()), reader, url, folder] + cookies
-
-
-def cookie_jar(cookies, url):
-    """A cookies.txt for curl from what cookie_args() returned, or None."""
-    if cookies[:1] == ["--cookies"]:
-        return cookies[1]
-    if cookies[:1] == ["--cookies-from-browser"]:
-        try:
-            return aside_cookies(cookie_file(), url, cookies[1])
-        except Exception as e:  # Keychain refused, locked database
-            print(f"Could not read browser cookies: failed to decrypt ({type(e).__name__})", file=sys.stderr)
-    return None
+    return [sys.executable, "-IB", "-c", PAGE_RUNNER, str(Path(__file__).resolve()), reader, url, folder] + jar
 
 
 def page_main(args):
     """Reads a post's page and saves what it names into a folder. Arguments: the reader, the link,
-    the folder, then the cookie arguments from cookie_args(). Errors go to stderr, for explain()."""
-    reader, url, folder, cookies = args[0], args[1], Path(args[2]), args[3:]
-    read, wants_login = PAGES[reader]
-    jar = cookie_jar(cookies, url) if wants_login else None
+    the folder, then a cookies.txt if there is one. The caller makes that file, since this process
+    can be killed and would leave the login behind. Errors go to stderr, for explain()."""
+    reader, url, folder, jar = args[0], args[1], Path(args[2]), args[3:]
+    read, _ = PAGES[reader]
     folder.mkdir(parents=True, exist_ok=True)
     page = folder.parent / (folder.name + "-page.html")
     run = subprocess.run(["/usr/bin/curl", "-q", "-sSL", "--compressed", "--max-time", "30", "-A", PAGE_AGENT]
-                         + WEB_ONLY + PAGE_HEADERS + (["-b", jar] if jar else [])
+                         + WEB_ONLY + PAGE_HEADERS + (["-b", *jar] if jar else [])
                          + ["-o", str(page), "-w", "%{http_code}", url], capture_output=True, text=True)
     code = run.stdout.strip()
     if run.returncode:
@@ -1083,7 +1066,7 @@ def build_commands(post, tmp, config):
     download = post["site"].get("download", {})
     commands, missing = [], []
     # The cookie arguments: read once, and only for a tool that can use them.
-    login = functools.cache(lambda: cookie_args(config, tmp, post["source"]))
+    login = functools.cache(lambda: cookie_args(config, post["source"]))
 
     for method in post["methods"]:
         if method == "direct":
@@ -1107,8 +1090,8 @@ def build_commands(post, tmp, config):
             reader = download.get("page")
             if reader not in PAGES:
                 continue
-            commands.append((page_command(reader, post["source"], tmp + "/p",
-                                          login() if PAGES[reader][1] else []), "p"))
+            jar = cookie_args(config, post["source"], as_file=True)[1:] if PAGES[reader][1] else []
+            commands.append((page_command(reader, post["source"], tmp + "/p", jar), "p"))
         elif method == "video":
             ytdlp = ytdlp_command()
             if ytdlp is None:
