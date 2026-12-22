@@ -267,6 +267,8 @@ final class Updater: NSObject {
                 }
                 do {
                     try await UpdateFiles.stage(dmg, version: release.version, in: staging)
+                    // A grab can have started while the new copy was checked.
+                    while busy() { try await Task.sleep(nanoseconds: 500_000_000) }
                     try UpdateFiles.swap(installed, staging: staging)
                 } catch {
                     try? files.removeItem(at: staging)

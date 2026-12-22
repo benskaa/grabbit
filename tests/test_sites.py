@@ -124,6 +124,11 @@ class Cookies(unittest.TestCase):
         text = "[instagram][error] HttpError: '401 Unauthorized' for 'https://www.instagram.com/api/v1/media/1/info/'"
         self.assertEqual(save.explain([text], [])[0], "login")
 
+    def test_letters_in_a_video_id_are_not_drm(self):
+        text = "ERROR: [youtube] a1DrmXyz_90: Video unavailable"
+        self.assertEqual(save.explain([text], [])[0], "missing")
+        self.assertEqual(save.explain(["ERROR: [x] 1: This video is DRM protected"], [])[0], "drm")
+
     def test_only_this_sites_cookies(self):
         self.assertEqual(save.site_domain("https://www.instagram.com/p/x/"), "instagram.com")
         self.assertEqual(save.site_domain("https://www.bbc.co.uk/x"), "bbc.co.uk")
@@ -755,8 +760,11 @@ class PageReaders(unittest.TestCase):
         self.assertEqual(cmd[8:], [])  # Threads reads the page without the login.
 
     def test_dribbble_page_borrows_the_login(self):
-        cmd, _ = self.commands("https://dribbble.com/shots/27998324", {"cookiesFrom": "chrome"})[0]
-        self.assertEqual(cmd[8:], ["--cookies-from-browser", "chrome"])
+        # Written before the reader starts: that process can be killed, and would leave the login behind.
+        with mock.patch.object(save, "aside_cookies", lambda path, url, browser: f"{browser} {path}"):
+            cmd, _ = self.commands("https://dribbble.com/shots/27998324", {"cookiesFrom": "chrome"})[0]
+        self.assertRegex(cmd[8], r"^chrome .*/grabbit-cookies-\w+\.txt$")
+        self.assertEqual(cmd[9:], [])
         cmd, _ = self.commands("https://dribbble.com/shots/27998324", {})[0]
         self.assertEqual(cmd[8:], [])
 

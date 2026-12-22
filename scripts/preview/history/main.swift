@@ -197,6 +197,10 @@ press(53, "\u{1b}", in: window)
 check(selection.isEmpty, "Escape clears the selection")
 controller.find(nil)
 check(window.firstResponder is NSTextView, "⌘F goes to the search field")
+(window.firstResponder as? NSTextView)?.insertText("insta", replacementRange: NSRange(location: 0, length: 0))
+wait(0.1)
+check(controller.shown.count == 2, "typing filters the grid")
+controller.search("")
 _ = controller.control(controller.searchField!, textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown))
 check(window.firstResponder === controller.collection && selection == [0], "down arrow leaves the search for the grid")
 let again = controller.selected[0]
@@ -229,6 +233,17 @@ settings.refresh()
 settings.checkTools()
 wait(1)
 snap(settings.window!, "settings")
+func button(_ title: String, in view: NSView?) -> NSButton? {
+    (view as? NSButton).flatMap { $0.title == title ? $0 : nil } ?? view?.subviews.lazy.compactMap { button(title, in: $0) }.first
+}
+func shows(_ text: String, in view: NSView?) -> Bool {
+    (view as? NSTextField)?.stringValue == text || view?.subviews.contains { shows(text, in: $0) } == true
+}
+let shortcutButton = button(Config.shared.shortcut.display, in: settings.window!.contentView)
+shortcutButton?.performClick(nil)
+check(shows("Hold ⌃, ⌥ or ⌘ and press a key. Escape cancels.", in: settings.window!.contentView), "a click on the shortcut waits for keys")
+shortcutButton?.performClick(nil)
+check(shows("Click the keys to change them.", in: settings.window!.contentView), "another click cancels")
 
 // The welcome window, step by step. The browsers are made up, so it looks the same on every Mac.
 let welcome = Onboarding.shared

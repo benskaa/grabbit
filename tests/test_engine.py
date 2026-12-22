@@ -179,6 +179,14 @@ class Progress(unittest.TestCase):
                     child.kill()
                     child.wait()
 
+    def test_cancel_while_reading_the_login(self):
+        # Reading cookies can wait for the Keychain, and goes on without them after an error.
+        with mock.patch.object(save, "has_cookies", return_value=True), \
+                mock.patch.object(save, "cookie_file"), \
+                mock.patch.object(save, "aside_cookies", side_effect=save.Stopped):
+            with self.assertRaises(save.Stopped):
+                save.cookie_args({"cookiesFrom": "aside"}, "https://example.com/")
+
     def test_quiet_downloader_still_times_out(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "IDLE_SECONDS", 0.5), \
                 mock.patch.object(save, "tell", lambda *a: None):

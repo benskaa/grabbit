@@ -160,7 +160,12 @@ let asideCLI = FileManager.default.homeDirectoryForCurrentUser.appendingPathComp
 class Actions: NSObject {
     var capturing = false
 
-    @objc func openFolder() { NSWorkspace.shared.open(Config.shared.saveFolder) }
+    @objc func openFolder() {
+        let folder = Config.shared.saveFolder
+        // The suggested folder isn't there before the first grab.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if !NSWorkspace.shared.open(folder) { NSSound.beep() }
+    }
     @objc func openSettings() { SettingsWindow.shared.show() }
     @objc func quit() { app.terminate(nil) }
 
@@ -186,7 +191,7 @@ class Actions: NSObject {
         // Read the pointer right away, even while the previous download is running.
         DispatchQueue.global(qos: .userInitiated).async {
             let cli = Process(), output = Pipe()
-            cli.executableURL = self.asideURL
+            cli.executableURL = asideCLI
             cli.arguments = ["repl", "--host", "local", "--agent", "other", "--title", "Grabbit", "--file", script.path]
             cli.standardOutput = output
             cli.standardError = FileHandle.nullDevice
@@ -219,7 +224,6 @@ class Actions: NSObject {
             }
         }
     }
-    var asideURL: URL { asideCLI }
 
     /// Chrome, Arc, Brave, Edge and others through the extension. Safari gives the page in front.
     func captureFromBrowser(_ bundleID: String) {
@@ -465,6 +469,10 @@ DispatchQueue.main.async {
 BrowserBridge.copyExtension()
 BrowserBridge.installHosts()
 Hotkey.onPress = { actions.capture() }
+// Otherwise save.py goes on without Grabbit, and saves files the history never hears about.
+NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+    actions.jobs.forEach { $0.cancel() }
+}
 let registered = Hotkey.register(Config.shared.shortcut)
 if registered != noErr {
     show("\(Config.shared.shortcut.display) is taken. Open Settings to pick another.", .failed)

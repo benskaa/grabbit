@@ -27,7 +27,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func failed(_ message: String, link: String?, title: String? = nil) {
         var info: [String: Any] = [:]
         if let link { info["link"] = link }
-        post(title: title ?? "No luck this time", body: message, category: "failed", info: info)
+        // Without a link there's no post to open, so no button for it.
+        post(title: title ?? "No luck this time", body: message, category: link == nil ? "failed-no-link" : "failed", info: info)
     }
 
     func ready(_ version: String) {

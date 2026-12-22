@@ -202,8 +202,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     // MARK: State
 
-    /// Shows the current settings. askBrowsers checks which browsers have the extension connected.
-    func refresh(askBrowsers: Bool = true) {
+    /// Shows the current settings, and asks which browsers have the extension connected.
+    func refresh() {
         let config = Config.shared
         stopRecording()
         shortcutButton.title = config.shortcut.display
@@ -217,12 +217,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         notifySwitch.state = config.notifications ? .on : .off
         cookiesPopup.selectItem(at: cookieChoices.firstIndex { $0.value == config.cookiesFrom } ?? 0)
         browsersLabel.stringValue = "Checking…"
-        if askBrowsers {
-            BrowserBridge.connectedBrowsers { [weak self] names in
-                self?.browsersLabel.stringValue = names.isEmpty
-                    ? "Not connected. Safari needs no extension." : "Connected in " + names.listed
-                self?.fit()
-            }
+        BrowserBridge.connectedBrowsers { [weak self] names in
+            self?.browsersLabel.stringValue = names.isEmpty
+                ? "Not connected. Safari needs no extension." : "Connected in " + names.listed
+            self?.fit()
         }
         loginSwitch.state = SMAppService.mainApp.status == .enabled ? .on : .off
         fit()
@@ -240,13 +238,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     // MARK: Actions
 
     @objc private func recordShortcut() {
-        if recording { stopRecording(); return }
+        if recording { refresh(); return }
         recording = true
         shortcutButton.title = "Press Keys…"
         shortcutNote.stringValue = "Hold ⌃, ⌥ or ⌘ and press a key. Escape cancels."
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.recording else { return event }
-            if event.keyCode == UInt16(kVK_Escape) { self.stopRecording(); self.refresh(); return nil }
+            if event.keyCode == UInt16(kVK_Escape) { self.refresh(); return nil }
             if let shortcut = Self.shortcut(from: event) {
                 self.apply(shortcut)
             } else {
@@ -266,7 +264,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             fit()
             return
         }
-        shortcutNote.textColor = .secondaryLabelColor
         Config.shared.shortcut = shortcut
         Config.shared.save()
         refresh()

@@ -170,10 +170,6 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
         reload()
     }
 
-    func controlTextDidChange(_ notification: Notification) {
-        if let field = notification.object as? NSSearchField { searched(field) }
-    }
-
     /// In the search field, Escape clears it, and Return or the down arrow goes to what was found.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
