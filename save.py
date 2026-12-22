@@ -714,13 +714,23 @@ def downloader(cmd, tmp, out, errors):
             proc.wait()
 
 
+def download_sizes(tmp):
+    for folder, _, files in os.walk(tmp):
+        for name in files:
+            try:
+                stat = os.stat(os.path.join(folder, name))
+            except FileNotFoundError:
+                continue  # The downloader may have moved a finished part file.
+            yield stat.st_ino, stat.st_size
+
+
 def run_download(cmd, tmp, deadline):
     """Runs one downloader. Returns (exit code, new deadline, error output).
     The deadline moves forward whenever a file grows, so slow but steady downloads finish.
     Progress the downloader prints on stdout is passed on to the app (see tell())."""
     if time.monotonic() >= deadline:
         raise subprocess.TimeoutExpired(cmd, IDLE_SECONDS)
-    sizes = {}
+    sizes = dict(download_sizes(tmp))  # A previous attempt's files aren't progress.
     with tempfile.TemporaryFile() as errors, tempfile.TemporaryFile() as out, downloader(cmd, tmp, out, errors) as proc:
         read, partial, shown = 0, b"", None
 
@@ -742,15 +752,10 @@ def run_download(cmd, tmp, deadline):
                     tell(PROGRESS, f"{value:.1f}")
 
         while True:
-            for folder, _, files in os.walk(tmp):
-                for name in files:
-                    try:
-                        stat = os.stat(os.path.join(folder, name))
-                    except FileNotFoundError:
-                        continue  # The downloader may have moved a finished part file.
-                    if stat.st_size > sizes.get(stat.st_ino, 0):
-                        sizes[stat.st_ino] = stat.st_size
-                        deadline = time.monotonic() + IDLE_SECONDS
+            for inode, size in download_sizes(tmp):
+                if size > sizes.get(inode, 0):
+                    sizes[inode] = size
+                    deadline = time.monotonic() + IDLE_SECONDS
             progress()
             if proc.poll() is not None:
                 progress()

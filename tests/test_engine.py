@@ -198,6 +198,13 @@ class Progress(unittest.TestCase):
             with self.assertRaises(save.Stopped):
                 save.cookie_args({"cookiesFrom": "aside"}, "https://example.com/")
 
+    def test_old_files_do_not_extend_a_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "previous-page.html").write_text("old")
+            deadline = time.monotonic() + 3
+            _, end, _ = save.run_download(["/usr/bin/true"], tmp, deadline)
+            self.assertEqual(end, deadline)
+
     def test_quiet_downloader_still_times_out(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(save, "IDLE_SECONDS", 0.5), \
                 mock.patch.object(save, "tell", lambda *a: None):
