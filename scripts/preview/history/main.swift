@@ -351,7 +351,7 @@ let long = NSMenuItem()
 Menus.setStatus(long, "The rabbit can't see in there yet. Open Grabbit Settings and click Set Up next to Browser, or use Save from Clipboard.")
 let text = """
 A long message at the top of the menu
-\((long.attributedTitle?.string ?? long.title).split(separator: "\n").map { "    " + $0 }.joined(separator: "\n"))
+\(((long.view?.subviews.first as? NSTextField)?.stringValue ?? long.title).split(separator: "\n").map { "    " + $0 }.joined(separator: "\n"))
 
 Save To
 \(describe(saveTo))

@@ -7,9 +7,19 @@ enum Menus {
         let font = NSFont.menuFont(ofSize: 0)
         let lines = wrapped(message, font: font, width: 300)
         item.title = message
-        // The system's own gray for a line that can't be clicked is too faint to read.
-        item.attributedTitle = NSAttributedString(string: lines.joined(separator: "\n"),
-                                                  attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+        // Its own view, because the system fades a line that can't be clicked until it's hard to read.
+        let label = item.view?.subviews.first as? NSTextField ?? NSTextField(labelWithString: "")
+        label.stringValue = lines.joined(separator: "\n")
+        label.font = font
+        label.textColor = .secondaryLabelColor
+        label.sizeToFit()
+        var inset: CGFloat = 14
+        if #available(macOS 26, *) { inset = 16 }  // Where the other items' text starts.
+        label.setFrameOrigin(NSPoint(x: inset, y: 3))
+        let view = item.view ?? NSView()
+        view.setFrameSize(NSSize(width: label.frame.maxX + inset, height: label.frame.height + 6))
+        if label.superview == nil { view.addSubview(label) }
+        item.view = view
     }
 
     static func wrapped(_ message: String, font: NSFont, width: CGFloat) -> [String] {
