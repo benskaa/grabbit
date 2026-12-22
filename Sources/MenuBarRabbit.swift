@@ -95,7 +95,7 @@ final class MenuBarRabbit {
         // A white rim, as the rabbit has inside its outline, keeps the badge clear on any menu bar.
         NSColor.white.setFill()
         disc(radius + 0.4).fill()
-        (mark == .saved ? Look.caught : NSColor.black).setFill()
+        (mark == .saved ? Look.caught : mark == .failed ? Look.failed : .black).setFill()
         disc(radius - 0.6).fill()
         NSColor.white.setStroke()
         NSColor.white.setFill()

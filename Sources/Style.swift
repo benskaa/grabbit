@@ -1,9 +1,10 @@
 import AppKit
 
-/// Grabbit's look: the black ink and the flat backdrop of the logo, and one warm colour that is
-/// saved for a single thing: something was grabbed.
+/// Grabbit's look: the black ink and the flat backdrop of the logo. Green only for a grab that got
+/// everything, red only for one that failed.
 enum Look {
-    static let caught = NSColor(srgbRed: 0.95, green: 0.38, blue: 0.10, alpha: 1)
+    static let caught = NSColor(srgbRed: 0.13, green: 0.64, blue: 0.29, alpha: 1)
+    static let failed = NSColor(srgbRed: 0.86, green: 0.16, blue: 0.14, alpha: 1)
     /// Black on light, white on dark.
     static let ink = NSColor(name: nil) { dark($0) ? NSColor(white: 0.96, alpha: 1) : NSColor(white: 0.07, alpha: 1) }
     static let onInk = NSColor(name: nil) { dark($0) ? NSColor(white: 0.07, alpha: 1) : .white }

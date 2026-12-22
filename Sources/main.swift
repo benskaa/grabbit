@@ -366,7 +366,8 @@ class Actions: NSObject {
             let files = answer["files"] as? [String] ?? []
             let reason = answer["reason"] as? String ?? (message.hasPrefix("Already in") ? "already" : nil)
             let joke = (ok && reason != "already") ? nil : Quips.line(ok ? reason : reason ?? "failed")
-            show([joke, message].compactMap { $0 }.joined(separator: " "), ok ? .saved : .failed)
+            show([joke, message].compactMap { $0 }.joined(separator: " "),
+                 !ok ? .failed : reason == "partial" ? .note("!") : .saved)
             if ok {
                 History.shared.record(files: files,
                                       page: answer["page"] as? String ?? link,
