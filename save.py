@@ -587,7 +587,7 @@ def expected_files(tmp, sub):
 
 # Why a download failed, from what the downloader printed. The first match wins.
 FAILURES = [
-    ("drm", r"DRM", "This video is DRM protected, so it can't be downloaded."),
+    ("drm", r"\bDRM\b", "This video is DRM protected, so it can't be downloaded."),
     ("ffmpeg", r"ffmpeg (?:is )?not found|ffprobe and ffmpeg|ffmpeg.*not installed",
      REINSTALL),
     ("check", r"asked for a browser check",

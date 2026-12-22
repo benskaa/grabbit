@@ -124,6 +124,11 @@ class Cookies(unittest.TestCase):
         text = "[instagram][error] HttpError: '401 Unauthorized' for 'https://www.instagram.com/api/v1/media/1/info/'"
         self.assertEqual(save.explain([text], [])[0], "login")
 
+    def test_letters_in_a_video_id_are_not_drm(self):
+        text = "ERROR: [youtube] a1DrmXyz_90: Video unavailable"
+        self.assertEqual(save.explain([text], [])[0], "missing")
+        self.assertEqual(save.explain(["ERROR: [x] 1: This video is DRM protected"], [])[0], "drm")
+
     def test_only_this_sites_cookies(self):
         self.assertEqual(save.site_domain("https://www.instagram.com/p/x/"), "instagram.com")
         self.assertEqual(save.site_domain("https://www.bbc.co.uk/x"), "bbc.co.uk")
