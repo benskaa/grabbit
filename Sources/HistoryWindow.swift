@@ -119,7 +119,7 @@ final class HistoryWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, NSSear
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         guard identifier == HistoryWindow.searchItem else { return nil }
         let item = NSSearchToolbarItem(itemIdentifier: identifier)
-        item.searchField.placeholderString = "Site, account or file name"
+        item.searchField.placeholderString = "Site, account, name"
         item.searchField.sendsSearchStringImmediately = true
         item.searchField.delegate = self
         item.searchField.target = self

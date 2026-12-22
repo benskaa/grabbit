@@ -72,6 +72,15 @@ def root_folder():
 ROOT = root_folder()
 
 
+def folder_name():
+    """What messages call the save folder. With its parent folder when Save To holds another one of
+    the same name."""
+    recent = load_config().get("recentFolders")
+    others = [Path(str(f)) for f in recent] if isinstance(recent, list) else []
+    twins = any(f.name == ROOT.name and f != ROOT for f in others)
+    return f"{ROOT.parent.name}/{ROOT.name}" if twins else ROOT.name
+
+
 def day():
     return datetime.date.today().isoformat()
 
@@ -1118,7 +1127,7 @@ def download(post):
     existing = already_saved(ROOT, key)
     notes = {p: note(p, "-p") for p in existing}
     if existing and not any(notes.values()):
-        return result(True, f"Already in {ROOT.name}", existing, **about)
+        return result(True, f"Already in {folder_name()}", existing, **about)
     config = load_config()
     errors = []
     with tempfile.TemporaryDirectory(dir=ROOT, prefix=".grabbit-") as tmp:
@@ -1209,11 +1218,11 @@ def download(post):
                 if partial:
                     count = f"{total} of {expected}" if expected else str(total)
                     missed = "" if expected else " Some files didn't come through."
-                    return result(True, f"Saved {count} from {name} to {ROOT.name}.{missed} "
+                    return result(True, f"Saved {count} from {name} to {folder_name()}.{missed} "
                                         "Grab it again to try the rest.",
                                   existing + saved, reason="partial", account=account, **about)
                 kept = ". A video couldn't be converted, so you got the original." if original else ""
-                return result(True, f"Saved {total} from {name} to {ROOT.name}{kept}", existing + saved,
+                return result(True, f"Saved {total} from {name} to {folder_name()}{kept}", existing + saved,
                               reason="original" if original else None, account=account, **about)
     if cookie_problem:
         errors.insert(0, cookie_problem)
@@ -1247,7 +1256,7 @@ def save_image(data):
     key = hashlib.sha256(data).hexdigest()[:20]
     existing = list(ROOT.glob("*_Image_" + key + ".png"))
     if existing:
-        return result(True, f"Already in {ROOT.name}", existing)
+        return result(True, f"Already in {folder_name()}", existing)
     dest = ROOT / f"{day()}_Image_{key}.png"
     # Not NamedTemporaryFile: publish() may move the file away, and Python 3.9 then fails to delete it.
     handle, name = tempfile.mkstemp(dir=ROOT, prefix=".image-")
@@ -1259,7 +1268,7 @@ def save_image(data):
     finally:
         if os.path.lexists(name):
             os.unlink(name)
-    return result(True, f"Saved image to {ROOT.name}", [dest])
+    return result(True, f"Saved image to {folder_name()}", [dest])
 
 
 # ---------------------------------------------------------------- doctor and update

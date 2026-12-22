@@ -402,6 +402,15 @@ class PartialPosts(unittest.TestCase):
         self.assertEqual(save.expected_files(self.folder, "p"), 2)
 
 
+class FolderName(unittest.TestCase):
+    def test_folders_of_the_same_name_are_told_apart(self):
+        with mock.patch.object(save, "ROOT", Path("/work/salmon/Images")):
+            for recent, name in ((["/work/salmon/Images", "/work/horses/Images"], "salmon/Images"),
+                                 (["/work/salmon/Images", "/work/Video"], "Images"), (None, "Images")):
+                with mock.patch.object(save, "load_config", lambda: {"recentFolders": recent}):
+                    self.assertEqual(save.folder_name(), name)
+
+
 class PageAgain(unittest.TestCase):
     def test_gallery_dl_runs_again_after_a_crash(self):
         script = "echo x >> runs; [ $(wc -l < runs) = 2 ] && mkdir g && echo a > g/1.jpg && exit 0; " \
