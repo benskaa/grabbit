@@ -3,7 +3,7 @@
   "key": "YT",
   "download": {
     "methods": ["video"],
-    "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]
+    "compatibleArgs": ["-S", "vcodec:h264,res:1080,acodec:m4a"]
   },
   "rules": [
     {

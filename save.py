@@ -231,7 +231,7 @@ def generic(url, content_type=None):
     return {
         "site": {"name": HOST_PREFIX.sub("", host.lower()), "key": "Web", "download": {
             "videoArgs": (["--referer", page] if page else []) + ["--playlist-items", "1"],
-            "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]}},
+            "compatibleArgs": ["-S", "vcodec:h264,res:1080,acodec:m4a"]}},
         "key": "Web_" + hashlib.sha256(bare.encode()).hexdigest()[:16],
         "source": page or link,  # Saved as where the file came from.
         "media": link,

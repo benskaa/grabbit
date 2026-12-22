@@ -3,7 +3,7 @@
   "key": "TikTok",
   "download": {
     "methods": ["video", "gallery"],
-    "compatibleArgs": ["-S", "vcodec:h264,res,acodec:m4a"]
+    "compatibleArgs": ["-S", "vcodec:h264,res:1080,acodec:m4a"]
   },
   "rules": [
     {
