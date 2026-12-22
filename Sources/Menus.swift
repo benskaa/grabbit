@@ -14,8 +14,8 @@ enum Menus {
         label.textColor = .secondaryLabelColor
         label.sizeToFit()
         var inset: CGFloat = 14
-        if #available(macOS 26, *) { inset = 16 }  // Where the other items' text starts.
-        label.setFrameOrigin(NSPoint(x: inset, y: 3))
+        if #available(macOS 26, *) { inset = 16 }  // Where the other items' text starts. A label has 2 of its own.
+        label.setFrameOrigin(NSPoint(x: inset - 2, y: 3))
         let view = item.view ?? NSView()
         view.setFrameSize(NSSize(width: label.frame.maxX + inset, height: label.frame.height + 6))
         if label.superview == nil { view.addSubview(label) }
